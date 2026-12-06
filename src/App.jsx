@@ -1,0 +1,552 @@
+import { useState, useRef, useEffect, useCallback } from "react";
+import {
+  SCENE_NAMES,
+  SCENE_TONES,
+  DEFAULT_BIRTHDAY,
+  loadBirthdayData,
+  saveBirthdayData,
+} from "./config/birthdayData";
+import {
+  checkUserExists,
+  normalizeUsername,
+  isValidUsername,
+} from "./utils/bookApi";
+import { ensureAudio, setSound, isSoundOn } from "./utils/audio";
+import { centre } from "./utils/fx";
+import Navigation from "./components/Navigation";
+import FxCanvas from "./components/FxCanvas";
+import CustomizerModal from "./components/CustomizerModal";
+import EntryScreen from "./components/EntryScreen";
+import CreateUserScreen from "./components/CreateUserScreen";
+import UsersManageScreen from "./components/UsersManageScreen";
+
+import IntroScene from "./components/scenes/IntroScene";
+import CakeScene from "./components/scenes/CakeScene";
+import GiftScene from "./components/scenes/GiftScene";
+import MemoriesScene from "./components/scenes/MemoriesScene";
+import ScratchScene from "./components/scenes/ScratchScene";
+import ArrowScene from "./components/scenes/ArrowScene";
+import LetterScene from "./components/scenes/LetterScene";
+import FinaleScene from "./components/scenes/FinaleScene";
+
+const CREATE_USER_ROUTE = "/admin/create-user";
+const MANAGE_USERS_ROUTE = "/admin/users";
+
+function normalizeRoute(pathname) {
+  const clean = (pathname || "/").replace(/\/+$/, "") || "/";
+  if (
+    clean === CREATE_USER_ROUTE ||
+    clean === MANAGE_USERS_ROUTE ||
+    clean === "/home"
+  ) {
+    return clean;
+  }
+  return "/";
+}
+
+function getQueryParam(key) {
+  return new URLSearchParams(window.location.search).get(key) || "";
+}
+
+function HomeExperience({
+  birthdayData,
+  setBirthdayData,
+  verifiedUser,
+  onNavigate,
+}) {
+  const isAdmin = verifiedUser?.role === "admin";
+  const bookFolderUser =
+    verifiedUser?.bookKey || birthdayData.username || DEFAULT_BIRTHDAY.username;
+
+  const getInitialIndex = () => {
+    const hash = window.location.hash.slice(1);
+    const idx = SCENE_NAMES.indexOf(hash);
+    return idx >= 0 ? idx : 0;
+  };
+
+  const [currentIndex, setCurrentIndex] = useState(getInitialIndex);
+  const [doneMap, setDoneMap] = useState({});
+  const [cakeTone, setCakeTone] = useState("dark");
+  const [soundOn, setSoundOn] = useState(isSoundOn);
+  const [resetKey, setResetKey] = useState(0);
+
+  const sceneRefs = useRef([]);
+  const settleRef = useRef(null);
+  const swipeRef = useRef(null);
+  const isReducedMotion = useRef(false);
+
+  useEffect(() => {
+    isReducedMotion.current = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    ).matches;
+
+    const handleFirstInteraction = () => {
+      ensureAudio();
+    };
+    window.addEventListener("pointerdown", handleFirstInteraction);
+    window.addEventListener("keydown", handleFirstInteraction);
+
+    return () => {
+      window.removeEventListener("pointerdown", handleFirstInteraction);
+      window.removeEventListener("keydown", handleFirstInteraction);
+    };
+  }, []);
+
+  const currentSceneName = SCENE_NAMES[currentIndex];
+  const currentTone =
+    currentSceneName === "cake" ? cakeTone : SCENE_TONES[currentSceneName];
+
+  const go = useCallback(
+    (targetIndex, x = window.innerWidth / 2, y = window.innerHeight / 2) => {
+      if (
+        targetIndex === currentIndex ||
+        targetIndex < 0 ||
+        targetIndex >= SCENE_NAMES.length
+      ) {
+        return;
+      }
+
+      if (settleRef.current) {
+        settleRef.current();
+      }
+
+      const fromEl = sceneRefs.current[currentIndex];
+      const toEl = sceneRefs.current[targetIndex];
+      const forward = targetIndex > currentIndex;
+
+      if (toEl) {
+        toEl.hidden = false;
+        toEl.scrollTop = 0;
+        const title = toEl.querySelector("h1");
+        if (title) title.focus({ preventScroll: true });
+      }
+
+      const nextSceneName = SCENE_NAMES[targetIndex];
+      if (window.location.hash.slice(1) !== nextSceneName) {
+        window.location.hash = nextSceneName;
+      }
+
+      if (isReducedMotion.current || !fromEl || !toEl) {
+        if (fromEl) fromEl.hidden = true;
+        setCurrentIndex(targetIndex);
+        return;
+      }
+
+      const opts = {
+        duration: 760,
+        easing: "cubic-bezier(.65, 0, .25, 1)",
+      };
+      const small = `circle(0px at ${x}px ${y}px)`;
+      const big = `circle(${
+        Math.hypot(window.innerWidth, window.innerHeight) * 1.05
+      }px at ${x}px ${y}px)`;
+
+      const top = forward ? toEl : fromEl;
+      const under = forward ? fromEl : toEl;
+
+      top.style.zIndex = 3;
+      under.style.zIndex = 2;
+
+      const a = top.animate(
+        [
+          { clipPath: forward ? small : big },
+          { clipPath: forward ? big : small },
+        ],
+        opts
+      );
+
+      const b = under.animate(
+        forward
+          ? [{ transform: "none" }, { transform: "scale(.92)" }]
+          : [{ transform: "scale(.92)" }, { transform: "none" }],
+        opts
+      );
+
+      const finishTransition = () => {
+        settleRef.current = null;
+        a.cancel();
+        b.cancel();
+        fromEl.hidden = true;
+        top.style.zIndex = "";
+        under.style.zIndex = "";
+        setCurrentIndex(targetIndex);
+      };
+
+      settleRef.current = finishTransition;
+      a.onfinish = () => {
+        if (settleRef.current === finishTransition) finishTransition();
+      };
+    },
+    [currentIndex]
+  );
+
+  const restart = () => {
+    setDoneMap({});
+    setCakeTone("dark");
+    setResetKey((k) => k + 1);
+    go(0);
+  };
+
+  const handleNext = (e) => {
+    if (currentIndex === SCENE_NAMES.length - 1) {
+      restart();
+      return;
+    }
+    const [x, y] = centre(e.currentTarget);
+    go(currentIndex + 1, x, y);
+  };
+
+  const handleBack = (e) => {
+    const [x, y] = centre(e.currentTarget);
+    go(currentIndex - 1, x, y);
+  };
+
+  const handleToggleSound = () => {
+    const nextState = !soundOn;
+    setSound(nextState);
+    setSoundOn(nextState);
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (
+        SCENE_NAMES[currentIndex] === "memories" ||
+        document.activeElement?.tagName === "INPUT" ||
+        document.activeElement?.tagName === "TEXTAREA"
+      ) {
+        return;
+      }
+      if (e.key === "ArrowRight") go(currentIndex + 1);
+      if (e.key === "ArrowLeft") go(currentIndex - 1);
+    };
+
+    const handleHashChange = () => {
+      const idx = SCENE_NAMES.indexOf(window.location.hash.slice(1));
+      if (idx >= 0 && idx !== currentIndex) {
+        go(idx);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("hashchange", handleHashChange);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("hashchange", handleHashChange);
+    };
+  }, [currentIndex, go]);
+
+  const handlePointerDown = (e) => {
+    if (
+      e.target.closest("[data-gesture]") ||
+      e.target.closest(".customizer-dialog") ||
+      e.target.closest(".customizer-toggle-btn")
+    ) {
+      swipeRef.current = null;
+    } else {
+      swipeRef.current = { x: e.clientX, y: e.clientY };
+    }
+  };
+
+  const handlePointerUp = (e) => {
+    if (!swipeRef.current) return;
+    const dx = e.clientX - swipeRef.current.x;
+    const dy = e.clientY - swipeRef.current.y;
+    swipeRef.current = null;
+
+    if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      go(currentIndex + (dx < 0 ? 1 : -1));
+    }
+  };
+
+  const markComplete = useCallback((sceneName) => {
+    setDoneMap((prev) => ({ ...prev, [sceneName]: true }));
+  }, []);
+
+  const handleUpdatePhotos = useCallback(
+    (newPhotos) => {
+      setBirthdayData((prev) => ({ ...prev, photos: newPhotos }));
+    },
+    [setBirthdayData]
+  );
+
+  return (
+    <div
+      id="app"
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
+    >
+      <IntroScene
+        ref={(el) => (sceneRefs.current[0] = el)}
+        hidden={currentIndex !== 0}
+        birthdayData={birthdayData}
+      />
+      <CakeScene
+        key={`cake-${resetKey}`}
+        ref={(el) => (sceneRefs.current[1] = el)}
+        hidden={currentIndex !== 1}
+        birthdayData={birthdayData}
+        onComplete={() => markComplete("cake")}
+        onToneChange={setCakeTone}
+      />
+      <GiftScene
+        key={`gift-${resetKey}`}
+        ref={(el) => (sceneRefs.current[2] = el)}
+        hidden={currentIndex !== 2}
+        customWishes={birthdayData.wishes}
+        onComplete={() => markComplete("gift")}
+      />
+      <MemoriesScene
+        key={`memories-${resetKey}`}
+        ref={(el) => (sceneRefs.current[3] = el)}
+        hidden={currentIndex !== 3}
+        username={bookFolderUser}
+        role={verifiedUser?.role || "user"}
+        soundOn={soundOn}
+        birthdayName={birthdayData.name}
+        customPhotos={birthdayData.photos}
+        onUpdatePhotos={handleUpdatePhotos}
+        onComplete={() => markComplete("memories")}
+      />
+      <ScratchScene
+        key={`scratch-${resetKey}`}
+        ref={(el) => (sceneRefs.current[4] = el)}
+        hidden={currentIndex !== 4}
+        customPrize={birthdayData.prize}
+        onComplete={() => markComplete("scratch")}
+      />
+      <ArrowScene
+        key={`arrow-${resetKey}`}
+        ref={(el) => (sceneRefs.current[5] = el)}
+        hidden={currentIndex !== 5}
+        onComplete={() => markComplete("arrow")}
+      />
+      <LetterScene
+        key={`letter-${resetKey}`}
+        ref={(el) => (sceneRefs.current[6] = el)}
+        hidden={currentIndex !== 6}
+        customLetter={birthdayData.letter}
+        customFrom={birthdayData.from}
+        onComplete={() => markComplete("letter")}
+      />
+      <FinaleScene
+        key={`finale-${resetKey}`}
+        ref={(el) => (sceneRefs.current[7] = el)}
+        hidden={currentIndex !== 7}
+        birthdayData={birthdayData}
+      />
+
+      <Navigation
+        sceneNames={SCENE_NAMES}
+        currentIndex={currentIndex}
+        currentTone={currentTone}
+        doneMap={doneMap}
+        soundOn={soundOn}
+        username={verifiedUser?.username || birthdayData.username}
+        isAdmin={isAdmin}
+        onSwitchUser={() => onNavigate("/")}
+        onManageUsers={() => onNavigate(MANAGE_USERS_ROUTE)}
+        onCreateUser={() => onNavigate(CREATE_USER_ROUTE)}
+        onToggleSound={handleToggleSound}
+        onGo={go}
+        onNext={handleNext}
+        onBack={handleBack}
+      />
+
+      {isAdmin && (
+        <CustomizerModal
+          birthdayData={birthdayData}
+          onUpdateBirthdayData={setBirthdayData}
+        />
+      )}
+
+      <FxCanvas />
+    </div>
+  );
+}
+
+export default function App() {
+  const [route, setRoute] = useState(() => normalizeRoute(window.location.pathname));
+  const [birthdayData, setBirthdayData] = useState(loadBirthdayData);
+  const [verifiedUser, setVerifiedUser] = useState(null);
+  const [draftUsername, setDraftUsername] = useState(() =>
+    normalizeUsername(getQueryParam("user") || getQueryParam("username"))
+  );
+  const [entryError, setEntryError] = useState("");
+  const [checkingDirectHome, setCheckingDirectHome] = useState(
+    () => normalizeRoute(window.location.pathname) === "/home"
+  );
+
+  const navigate = useCallback((to, { query = {}, hash = "", replace = false } = {}) => {
+    const nextRoute = normalizeRoute(to);
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== null && v !== "") {
+        params.set(k, String(v));
+      }
+    }
+    const qs = params.toString();
+    const url = `${nextRoute}${qs ? `?${qs}` : ""}${hash ? `#${hash}` : ""}`;
+    if (replace) {
+      window.history.replaceState({}, "", url);
+    } else {
+      window.history.pushState({}, "", url);
+    }
+    setRoute(nextRoute);
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setRoute(normalizeRoute(window.location.pathname));
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  useEffect(() => {
+    if (route !== "/home") {
+      setCheckingDirectHome(false);
+      return;
+    }
+    if (verifiedUser) {
+      setCheckingDirectHome(false);
+      return;
+    }
+
+    const candidate = normalizeUsername(
+      getQueryParam("user") || getQueryParam("username") || birthdayData.username
+    );
+
+    if (!isValidUsername(candidate)) {
+      setCheckingDirectHome(false);
+      setEntryError("Please enter a valid username to open a book.");
+      navigate("/", { replace: true });
+      return;
+    }
+
+    let active = true;
+    setCheckingDirectHome(true);
+    checkUserExists(candidate)
+      .then((res) => {
+        if (!active) return;
+        const user = res.user || {
+          username: res.username,
+          role: res.role || "user",
+          bookKey: res.bookKey || res.username,
+          name: res.username,
+        };
+        setVerifiedUser(user);
+        setBirthdayData((prev) => {
+          const updated = {
+            ...prev,
+            username: user.bookKey || user.username,
+            name: user.name || prev.name,
+          };
+          saveBirthdayData(updated);
+          return updated;
+        });
+      })
+      .catch((err) => {
+        if (!active) return;
+        setDraftUsername(candidate);
+        setEntryError(err?.message || `Username '@${candidate}' could not be verified.`);
+        navigate("/", { replace: true });
+      })
+      .finally(() => {
+        if (active) setCheckingDirectHome(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [route, verifiedUser, birthdayData.username, navigate]);
+
+  const handleUserAuthenticated = useCallback(
+    (user) => {
+      setVerifiedUser(user);
+      setEntryError("");
+      setBirthdayData((prev) => {
+        const updated = {
+          ...prev,
+          username: user.bookKey || user.username,
+          name: user.name || prev.name,
+        };
+        saveBirthdayData(updated);
+        return updated;
+      });
+      navigate("/home", { query: { user: user.username }, hash: "intro" });
+    },
+    [navigate]
+  );
+
+  if (route === CREATE_USER_ROUTE) {
+    return (
+      <CreateUserScreen
+        onUserCreated={handleUserAuthenticated}
+        onNavigateUsers={() => navigate(MANAGE_USERS_ROUTE)}
+        onNavigateEntry={() => {
+          setEntryError("");
+          navigate("/");
+        }}
+      />
+    );
+  }
+
+  if (route === MANAGE_USERS_ROUTE) {
+    return (
+      <UsersManageScreen
+        hasActiveAdmin={verifiedUser?.role === "admin"}
+        onOpenUserBook={handleUserAuthenticated}
+        onNavigateCreateUser={() => navigate(CREATE_USER_ROUTE)}
+        onNavigateHome={() =>
+          navigate("/home", {
+            query: verifiedUser?.username ? { user: verifiedUser.username } : {},
+            hash: "intro",
+          })
+        }
+        onNavigateEntry={() => {
+          setVerifiedUser(null);
+          setEntryError("");
+          navigate("/");
+        }}
+      />
+    );
+  }
+
+  if (route === "/home") {
+    if (checkingDirectHome) {
+      return (
+        <main className="auth-screen" data-tone="dark">
+          <div className="auth-card auth-loading">
+            <p className="auth-eyebrow">Memory Book</p>
+            <h1 className="auth-title">Verifying user...</h1>
+            <p className="auth-subtitle">Checking your folder with the backend.</p>
+          </div>
+        </main>
+      );
+    }
+
+    return (
+      <HomeExperience
+        birthdayData={birthdayData}
+        setBirthdayData={setBirthdayData}
+        verifiedUser={verifiedUser}
+        onNavigate={(target) => {
+          if (target === "/") {
+            setVerifiedUser(null);
+            setEntryError("");
+          }
+          navigate(target);
+        }}
+      />
+    );
+  }
+
+  return (
+    <EntryScreen
+      initialUsername={draftUsername}
+      initialError={entryError}
+      onSuccess={handleUserAuthenticated}
+    />
+  );
+}

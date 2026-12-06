@@ -1,0 +1,266 @@
+import "dotenv/config";
+import express from "express";
+import cors from "cors";
+import multer from "multer";
+import {
+  LOCAL_UPLOADS_DIR,
+  MAX_FILE_SIZE_BYTES,
+  HttpError,
+  getStorageMode,
+  listUsers,
+  checkUser,
+  createUser,
+  updateUser,
+  deleteUser,
+  listUserImages,
+  saveUserImage,
+  updateUserImageCaption,
+  deleteUserImage,
+  listUserAudio,
+  saveUserAudio,
+  deleteUserAudio,
+} from "./storage.js";
+
+const app = express();
+
+const rawOrigins = (process.env.ALLOWED_ORIGINS || "*").trim();
+const corsOptions =
+  rawOrigins === "*"
+    ? { origin: "*" }
+    : {
+        origin: rawOrigins
+          .split(",")
+          .map((o) => o.trim())
+          .filter(Boolean),
+      };
+
+app.use(cors(corsOptions));
+app.use(express.json({ limit: "1mb" }));
+
+if (getStorageMode() === "local-fs") {
+  app.use("/uploads", express.static(LOCAL_UPLOADS_DIR));
+}
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_FILE_SIZE_BYTES },
+});
+
+function getRequestBaseUrl(req) {
+  const proto = req.headers["x-forwarded-proto"] || req.protocol || "http";
+  const host = req.headers["x-forwarded-host"] || req.get("host");
+  return host ? `${proto}://${host}` : "";
+}
+
+const asyncHandler = (fn) => (req, res, next) =>
+  Promise.resolve(fn(req, res, next)).catch(next);
+
+// Root & Health Check
+app.get("/", (_req, res) => {
+  res.json({
+    service: "birthday-book-backend",
+    status: "ok",
+    storage: getStorageMode(),
+    endpoints: {
+      health: "GET /api/health",
+      users: "GET /api/users",
+      checkUser: "GET /api/users/:username",
+      createUser: "POST /api/users",
+      updateUser: "PATCH /api/users/:username",
+      deleteUser: "DELETE /api/users/:username",
+      listImages: "GET /api/books/:username/images",
+      uploadImage: "POST /api/books/:username/images",
+      updateCaption: "PATCH /api/books/:username/images/:index",
+      deleteImage: "DELETE /api/books/:username/images/:index",
+      listAudio: "GET /api/books/:username/audio",
+      uploadAudio: "POST /api/books/:username/audio",
+      deleteAudio: "DELETE /api/books/:username/audio/:index",
+    },
+  });
+});
+
+app.get("/api/health", (_req, res) => {
+  const storage = getStorageMode();
+  res.status(storage === "misconfigured" ? 503 : 200).json({
+    ok: storage !== "misconfigured",
+    storage,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// List all user records
+app.get(
+  "/api/users",
+  asyncHandler(async (_req, res) => {
+    const result = await listUsers();
+    res.json(result);
+  })
+);
+
+// Check if a username (admin or normal) exists and return its role + bookKey
+app.get(
+  "/api/users/:username",
+  asyncHandler(async (req, res) => {
+    const result = await checkUser(req.params.username);
+    if (!result.exists) {
+      return res.status(404).json({
+        exists: false,
+        username: result.username,
+        error: `User '@${result.username}' not found.`,
+      });
+    }
+    res.json(result);
+  })
+);
+
+// Create a new user pair (adminUsername + normalUsername)
+app.post(
+  "/api/users",
+  asyncHandler(async (req, res) => {
+    const result = await createUser({
+      rawAdminUsername: req.body?.adminUsername,
+      rawNormalUsername: req.body?.normalUsername,
+      name: req.body?.name,
+    });
+    res.status(201).json(result);
+  })
+);
+
+// Edit an existing user pair (adminUsername, normalUsername, name)
+app.patch(
+  "/api/users/:username",
+  asyncHandler(async (req, res) => {
+    const result = await updateUser({
+      rawTargetUsername: req.params.username,
+      rawAdminUsername: req.body?.adminUsername,
+      rawNormalUsername: req.body?.normalUsername,
+      name: req.body?.name,
+    });
+    res.json(result);
+  })
+);
+
+// Delete a user record and all stored images/audio
+app.delete(
+  "/api/users/:username",
+  asyncHandler(async (req, res) => {
+    const result = await deleteUser(req.params.username);
+    res.json(result);
+  })
+);
+
+// Images
+app.get(
+  "/api/books/:username/images",
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await listUserImages(req.params.username, baseUrl);
+    res.json(result);
+  })
+);
+
+app.post(
+  "/api/books/:username/images",
+  upload.single("image"),
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await saveUserImage({
+      rawUsername: req.params.username,
+      file: req.file,
+      indexInput: req.body?.index ?? req.query?.index,
+      captionInput: req.body?.caption,
+      baseUrl,
+    });
+    res.status(201).json(result);
+  })
+);
+
+app.patch(
+  "/api/books/:username/images/:index",
+  asyncHandler(async (req, res) => {
+    const result = await updateUserImageCaption({
+      rawUsername: req.params.username,
+      indexInput: req.params.index,
+      caption: req.body?.caption,
+    });
+    res.json(result);
+  })
+);
+
+app.delete(
+  "/api/books/:username/images/:index",
+  asyncHandler(async (req, res) => {
+    const result = await deleteUserImage({
+      rawUsername: req.params.username,
+      indexInput: req.params.index,
+    });
+    res.json(result);
+  })
+);
+
+// Audio
+app.get(
+  "/api/books/:username/audio",
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await listUserAudio(req.params.username, baseUrl);
+    res.json(result);
+  })
+);
+
+app.post(
+  "/api/books/:username/audio",
+  upload.single("audio"),
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await saveUserAudio({
+      rawUsername: req.params.username,
+      file: req.file,
+      indexInput: req.body?.index ?? req.query?.index ?? 0,
+      titleInput: req.body?.title,
+      baseUrl,
+    });
+    res.status(201).json(result);
+  })
+);
+
+app.delete(
+  "/api/books/:username/audio/:index",
+  asyncHandler(async (req, res) => {
+    const result = await deleteUserAudio({
+      rawUsername: req.params.username,
+      indexInput: req.params.index,
+    });
+    res.json(result);
+  })
+);
+
+// 404 fallback
+app.use((req, res) => {
+  res.status(404).json({
+    error: `Route not found: ${req.method} ${req.originalUrl}`,
+  });
+});
+
+// Centralized error handler
+app.use((err, _req, res, _next) => {
+  if (err instanceof multer.MulterError) {
+    const status = err.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+    const message =
+      err.code === "LIMIT_FILE_SIZE"
+        ? `File too large. Maximum allowed size is ${MAX_FILE_SIZE_BYTES / (1024 * 1024)} MB.`
+        : err.message;
+    return res.status(status).json({ error: message });
+  }
+
+  if (err instanceof HttpError) {
+    return res.status(err.status).json({ error: err.message });
+  }
+
+  console.error("[backend error]", err);
+  return res.status(500).json({
+    error: err?.message || "Internal server error",
+  });
+});
+
+export default app;

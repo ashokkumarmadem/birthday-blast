@@ -1,0 +1,727 @@
+import React, { useState, useRef, useLayoutEffect, useEffect } from "react";
+import HTMLFlipBook from "react-pageflip";
+import { BIRTHDAY } from "../../config/birthdayData";
+import {
+  fetchUserBookImages,
+  uploadUserBookImage,
+  fetchUserBookAudio,
+  uploadUserBookAudio,
+  deleteUserBookAudio,
+  normalizeUsername,
+  isValidUsername,
+} from "../../utils/bookApi";
+import { pageFlipSound, pop } from "../../utils/audio";
+import { burst } from "../../utils/fx";
+
+const DEFAULT_ALBUM_PHOTOS = [
+  {
+    src: "https://images.unsplash.com/photo-1513151233558-d860c5398176?w=600&auto=format&fit=crop&q=80",
+    caption: "The start of an unforgettable journey",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1530103862676-de8c9debad1d?w=600&auto=format&fit=crop&q=80",
+    caption: "Laughter, magic, and sweet moments",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1464349095431-e9a21285b5f3?w=600&auto=format&fit=crop&q=80",
+    caption: "Adventures in our favourite places",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    caption: "To all the memories we haven't made yet",
+  },
+];
+
+// Hardcover Front or Back (Overhang leather-look binding)
+const BookCover = React.forwardRef(({ title, subtitle, isBack, name }, ref) => {
+  return (
+    <div
+      className={`book-page book-cover ${isBack ? "book-cover-back" : "book-cover-front"}`}
+      ref={ref}
+      data-density="hard"
+    >
+      <div className="cover-spine-edge" />
+      <div className="cover-border">
+        <div className="cover-inner">
+          <div className="cover-corner tl">❧</div>
+          <div className="cover-corner tr">☙</div>
+          <div className="cover-corner bl">❧</div>
+          <div className="cover-corner br">☙</div>
+
+          <div className="cover-ornament">✦ ✧ ✦</div>
+          <h2 className="cover-title">{title}</h2>
+          {name && <div className="cover-name">{name}</div>}
+          {subtitle && <p className="cover-subtitle">{subtitle}</p>}
+          <div className="cover-badge">{isBack ? "Forever & Always" : "Special Edition"}</div>
+          <div className="cover-spine-hint">
+            {isBack ? "✨ Relive memories anytime" : "📖 Grab corner or click to open"}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});
+BookCover.displayName = "BookCover";
+
+// Interior Dedication / Note Page with warm vintage paper
+const BookNotePage = React.forwardRef(({ title, text, quote, pageNum, isLeft }, ref) => {
+  return (
+    <div className={`book-page book-note-page ${isLeft ? "page-left" : "page-right"}`} ref={ref}>
+      <div className="page-inner note-inner">
+        <div className="note-ornament">✻ ✻ ✻</div>
+        <h3 className="note-title">{title}</h3>
+        <p className="note-body">{text}</p>
+        {quote && <blockquote className="note-quote">"{quote}"</blockquote>}
+        <div className="page-footer">
+          <span className="page-num">{pageNum}</span>
+        </div>
+      </div>
+    </div>
+  );
+});
+BookNotePage.displayName = "BookNotePage";
+
+// Interior Photo Page with authentic Polaroid frame and photo corner mounts
+const BookPhotoPage = React.forwardRef(({ photo, caption, pageNum, isLeft, onUploadClick, photoIndex, canEdit }, ref) => {
+  return (
+    <div className={`book-page book-photo-page ${isLeft ? "page-left" : "page-right"}`} ref={ref}>
+      <div className="page-inner">
+        <div className="page-photo-frame">
+          <div className="photo-corner-mount tl" />
+          <div className="photo-corner-mount tr" />
+          <div className="photo-corner-mount bl" />
+          <div className="photo-corner-mount br" />
+          <img
+            src={photo}
+            alt={caption || `Memory page ${pageNum}`}
+            className="page-photo"
+            draggable={false}
+          />
+          {canEdit && (
+            <button
+              className="page-change-photo-btn"
+              title="Upload custom photo"
+              onClick={(e) => {
+                e.stopPropagation();
+                onUploadClick(photoIndex);
+              }}
+            >
+              📷 Change photo
+            </button>
+          )}
+        </div>
+        <div className="page-caption-box">
+          <p className="page-caption">{caption}</p>
+        </div>
+        <div className="page-footer">
+          <span className="page-num">{pageNum}</span>
+        </div>
+      </div>
+    </div>
+  );
+});
+BookPhotoPage.displayName = "BookPhotoPage";
+
+const PAGE_RATIO = 320 / 460; // page width / height
+const FLIP_MS = 950;
+
+const SIDEWAYS_MAX_WIDTH = 600; // phones held upright show the open book turned sideways
+const SWIPE_PX = 40;
+
+// Fit the book into the measured area: a two-page spread when there is room,
+// otherwise one large page. `spread` forces the two-page layout.
+function fitBook(area, spread = false) {
+  if (!area) return null;
+  const w = area.width - 8;
+  const h = area.height - 8;
+  const spreadPage = Math.min(w / 2, h * PAGE_RATIO);
+  const singlePage = Math.min(w, h * PAGE_RATIO);
+  const portrait = !spread && singlePage > spreadPage * 1.25;
+  const pageWidth = Math.floor(portrait ? singlePage : spreadPage);
+  if (pageWidth < 120) return null;
+  return { portrait, pageWidth, pageHeight: Math.floor(pageWidth / PAGE_RATIO) };
+}
+
+export default function MemoriesScene({
+  hidden,
+  ref,
+  username = "superstar",
+  role = "user",
+  soundOn = true,
+  birthdayName,
+  customPhotos,
+  onUpdatePhotos,
+  onComplete,
+}) {
+  const isAdmin = role === "admin";
+  const basePhotos =
+    customPhotos && customPhotos.some((p) => p.src)
+      ? customPhotos
+      : DEFAULT_ALBUM_PHOTOS;
+
+  const activeUsername = normalizeUsername(username) || "superstar";
+  const [statusMessage, setStatusMessage] = useState("");
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [photosList, setPhotosList] = useState(basePhotos);
+  const [audioTrack, setAudioTrack] = useState(null);
+  const [currentPage, setCurrentPage] = useState(0);
+  const [hasInteracted, setHasInteracted] = useState(false);
+  const [flipState, setFlipState] = useState("read");
+  const [area, setArea] = useState(null);
+  const [rotateHint, setRotateHint] = useState(true);
+  const flipBookRef = useRef(null);
+  const areaRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const audioInputRef = useRef(null);
+  const audioElRef = useRef(null);
+  const targetPhotoIndexRef = useRef(null);
+  const onUpdatePhotosRef = useRef(onUpdatePhotos);
+
+  useEffect(() => {
+    onUpdatePhotosRef.current = onUpdatePhotos;
+  }, [onUpdatePhotos]);
+
+  // Fetch images and audio ONCE per activeUsername (prevents polling loop)
+  useEffect(() => {
+    if (!isValidUsername(activeUsername)) return;
+    let cancelled = false;
+
+    const loadMedia = async () => {
+      setIsSyncing(true);
+      setStatusMessage(`Loading @${activeUsername}...`);
+      try {
+        const [imgData, audioData] = await Promise.all([
+          fetchUserBookImages(activeUsername),
+          fetchUserBookAudio(activeUsername).catch(() => ({ audio: [] })),
+        ]);
+        if (cancelled) return;
+
+        const merged = DEFAULT_ALBUM_PHOTOS.map((item) => ({ ...item }));
+        for (const img of imgData.images || []) {
+          if (img.index >= 0 && img.index < merged.length) {
+            merged[img.index] = {
+              src: img.url,
+              caption: img.caption || merged[img.index].caption,
+            };
+          } else if (img.index >= merged.length) {
+            merged[img.index] = {
+              src: img.url,
+              caption: img.caption || `Memory #${img.index + 1}`,
+            };
+          }
+        }
+        setPhotosList(merged);
+        onUpdatePhotosRef.current?.(merged);
+        setAudioTrack((audioData.audio || [])[0] || null);
+
+        const count = imgData.images?.length || 0;
+        setStatusMessage(
+          count > 0
+            ? `${count} saved photo${count === 1 ? "" : "s"} in @${activeUsername}`
+            : `Folder @${activeUsername} ready`
+        );
+      } catch (err) {
+        if (!cancelled) {
+          setStatusMessage(`Offline preview (${err.message})`);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsSyncing(false);
+        }
+      }
+    };
+
+    loadMedia();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeUsername]);
+
+  // Play custom background audio when memories scene is visible and sound is enabled
+  useEffect(() => {
+    const el = audioElRef.current;
+    if (!el || !audioTrack?.url) return;
+    if (!hidden && soundOn) {
+      el.play().catch(() => {});
+    } else {
+      el.pause();
+    }
+  }, [hidden, soundOn, audioTrack]);
+
+  // Total pages: Front Cover + Note + Photos + Outro Note + Back Cover
+  const totalPages = photosList.length + 4;
+
+  // Measure the space the book may fill. Sizes of 0 (scene hidden) are ignored so the
+  // book is not rebuilt every time the scene is shown again.
+  useLayoutEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const read = () => {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      setArea((prev) =>
+        prev && Math.abs(prev.width - r.width) < 2 && Math.abs(prev.height - r.height) < 2
+          ? prev
+          : { width: Math.round(r.width), height: Math.round(r.height) }
+      );
+    };
+    if (!hidden) read();
+    let timer = 0;
+    const ro = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(read, 150);
+    });
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      clearTimeout(timer);
+    };
+  }, [hidden]);
+
+  // Ask for the phone to be turned every time the memories scene opens.
+  useLayoutEffect(() => {
+    if (!hidden) setRotateHint(true);
+  }, [hidden]);
+
+  // On a phone held upright, lay the book out as a two-page spread across the screen's
+  // length and turn it 90° so both pages show side by side.
+  const sideways =
+    !!area && area.width < area.height && window.innerWidth <= SIDEWAYS_MAX_WIDTH;
+  const fit = sideways
+    ? fitBook({ width: area.height, height: area.width }, true)
+    : fitBook(area);
+  // The library cannot change size after it starts, so a new size rebuilds the book on the same page.
+  const bookKey = fit
+    ? `${sideways ? "s" : fit.portrait ? "p" : "l"}-${fit.pageWidth}`
+    : "none";
+
+  // A closed hardcover sits on one half of a spread; slide it to the centre so the
+  // book does not jump sideways as it opens or closes.
+  const lastPage = totalPages - 1;
+  const backCoverAlone = totalPages % 2 === 0;
+  let shift = 0;
+  if (fit && !fit.portrait && flipState !== "flipping") {
+    if (currentPage === 0) shift = -fit.pageWidth / 2;
+    else if (currentPage === lastPage && backCoverAlone) shift = fit.pageWidth / 2;
+  }
+
+  const handleFlip = (e) => {
+    setHasInteracted(true);
+    const newPage = e.data;
+    const isCover = newPage === 0 || newPage === 1 || newPage >= totalPages - 2;
+    pageFlipSound(isCover);
+    setCurrentPage(newPage);
+
+    if (newPage >= totalPages - 2) {
+      onComplete?.();
+    }
+  };
+
+  const flipPrev = () => {
+    try {
+      flipBookRef.current?.pageFlip()?.flipPrev();
+    } catch (e) {}
+  };
+
+  const flipNext = () => {
+    try {
+      flipBookRef.current?.pageFlip()?.flipNext();
+    } catch (e) {}
+  };
+
+  // The library reads pointer positions without knowing about the rotation, so in the
+  // sideways book its own dragging is off and swipes and taps turn the pages instead.
+  // The book's right-hand side points down the screen.
+  const swipeRef = useRef(null);
+  const handleSidewaysDown = (e) => {
+    swipeRef.current = { x: e.clientX, y: e.clientY };
+  };
+  const handleSidewaysUp = (e) => {
+    const start = swipeRef.current;
+    swipeRef.current = null;
+    if (!start || e.target.closest("button, .book-peel-hint")) return;
+    const dy = e.clientY - start.y;
+    if (Math.abs(dy) > SWIPE_PX && Math.abs(dy) > Math.abs(e.clientX - start.x)) {
+      if (dy < 0) flipNext();
+      else flipPrev();
+      return;
+    }
+    const r = areaRef.current.getBoundingClientRect();
+    if (e.clientY > r.top + r.height / 2) flipNext();
+    else flipPrev();
+  };
+
+  const handleUploadClick = (index) => {
+    if (!isAdmin) return;
+    targetPhotoIndexRef.current = index;
+    fileInputRef.current?.click();
+  };
+
+  const handleAudioFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !isAdmin) return;
+
+    setIsSyncing(true);
+    setStatusMessage(`Uploading audio to @${activeUsername}...`);
+    try {
+      const res = await uploadUserBookAudio(activeUsername, file, 0, file.name);
+      setAudioTrack(res.audio);
+      setStatusMessage(`Audio saved: ${res.audio.title}`);
+      pop();
+    } catch (err) {
+      setStatusMessage(err.message || "Audio upload failed");
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleRemoveAudio = async () => {
+    if (!isAdmin || !audioTrack) return;
+    setIsSyncing(true);
+    try {
+      await deleteUserBookAudio(activeUsername, audioTrack.index ?? 0);
+      setAudioTrack(null);
+      setStatusMessage("Audio removed");
+    } catch (err) {
+      setStatusMessage(err.message || "Could not remove audio");
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || targetPhotoIndexRef.current == null || !isAdmin) return;
+
+    const targetIdx = targetPhotoIndexRef.current;
+    const currentCaption = photosList[targetIdx]?.caption || "";
+
+    setIsSyncing(true);
+    setStatusMessage(`Uploading page ${targetIdx + 1} to @${activeUsername}...`);
+
+    try {
+      const result = await uploadUserBookImage(
+        activeUsername,
+        file,
+        targetIdx,
+        currentCaption
+      );
+      const updated = [...photosList];
+      updated[targetIdx] = {
+        ...updated[targetIdx],
+        src: result.image.url,
+        caption: result.image.caption || currentCaption,
+      };
+      setPhotosList(updated);
+      onUpdatePhotosRef.current?.(updated);
+      setStatusMessage(`Saved to @${activeUsername} folder`);
+      pop();
+      burst(window.innerWidth / 2, window.innerHeight / 2, 45, 9);
+    } catch (err) {
+      setStatusMessage(err.message || "Photo upload failed");
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  return (
+    <section
+      ref={ref}
+      className="scene"
+      id="memories"
+      data-tone="teal"
+      hidden={hidden}
+    >
+      {isAdmin && (
+        <>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            style={{ display: "none" }}
+            onChange={handleFileChange}
+          />
+          <input
+            ref={audioInputRef}
+            type="file"
+            accept="audio/*"
+            style={{ display: "none" }}
+            onChange={handleAudioFileChange}
+          />
+        </>
+      )}
+
+      {audioTrack?.url && (
+        <audio
+          ref={audioElRef}
+          src={audioTrack.url}
+          loop
+          preload="auto"
+          style={{ display: "none" }}
+        />
+      )}
+
+      {sideways && rotateHint && (
+        <div className="rotate-hint" role="dialog" aria-labelledby="rotate-hint-title">
+          <svg className="rotate-hint-phone" viewBox="0 0 64 64" aria-hidden="true">
+            <rect x="18" y="6" width="28" height="52" rx="5" />
+            <path d="M28 51h8" />
+          </svg>
+          <h2 id="rotate-hint-title">Please rotate your phone</h2>
+          <p>The memory book opens sideways so you can see both pages at once.</p>
+          <button className="rotate-hint-btn" onClick={() => setRotateHint(false)}>
+            Open the book
+          </button>
+        </div>
+      )}
+
+      <div className="copy sr-only">
+        <p className="eyebrow rise" style={{ "--i": 0 }}>
+          From the album
+        </p>
+        <h1 className="rise" style={{ "--i": 1 }} tabIndex={-1}>
+          Our Memory Book
+        </h1>
+        <p className="lede rise" style={{ "--i": 2 }}>
+          An open album of our dearest memories. Drag or click the page corners to turn through the pages!
+        </p>
+      </div>
+
+      <div className="stage" data-gesture="true">
+        <div className="flipbook-stage-wrapper">
+          {isAdmin && (
+            <div className="book-user-bar">
+              <span className="book-user-label">Folder: @{activeUsername}</span>
+              <button
+                type="button"
+                className="book-user-btn"
+                disabled={isSyncing}
+                onClick={() => audioInputRef.current?.click()}
+              >
+                🎵 {audioTrack ? "Replace Audio" : "Upload Audio"}
+              </button>
+              {audioTrack && (
+                <button
+                  type="button"
+                  className="book-user-btn"
+                  disabled={isSyncing}
+                  onClick={handleRemoveAudio}
+                >
+                  ✕ Remove Audio
+                </button>
+              )}
+              {statusMessage && (
+                <span className="book-upload-status" role="status">
+                  {statusMessage}
+                </span>
+              )}
+            </div>
+          )}
+
+          <div
+            className={`flipbook-area${sideways ? " is-sideways" : ""}`}
+            ref={areaRef}
+            onPointerDown={sideways ? handleSidewaysDown : undefined}
+            onPointerUp={sideways ? handleSidewaysUp : undefined}
+          >
+          {fit && (
+          <div
+            className="flipbook-container"
+            style={{
+              width: fit.portrait ? fit.pageWidth : fit.pageWidth * 2,
+              height: fit.pageHeight,
+              transform: sideways
+                ? `translate(-50%, -50%) rotate(90deg) translateX(${shift}px)`
+                : `translateX(${shift}px)`,
+              transitionDuration: `${FLIP_MS}ms`,
+            }}
+          >
+            {/* Ambient table shadow, only under the cover while the book is closed */}
+            <div
+              className={`book-table-shadow${
+                shift < 0 ? " closed-front" : shift > 0 ? " closed-back" : ""
+              }`}
+            />
+
+            {/* Corner peel hint indicator */}
+            {!hasInteracted && currentPage === 0 && (
+              <div className="book-peel-hint" onClick={flipNext}>
+                <span>Turn page ↷</span>
+              </div>
+            )}
+
+            <HTMLFlipBook
+              key={bookKey}
+              ref={flipBookRef}
+              width={fit.pageWidth}
+              height={fit.pageHeight}
+              size="fixed"
+              minWidth={fit.pageWidth}
+              maxWidth={fit.pageWidth}
+              minHeight={fit.pageHeight}
+              maxHeight={fit.pageHeight}
+              maxShadowOpacity={0.6}
+              showCover={true}
+              mobileScrollSupport={true}
+              flippingTime={FLIP_MS}
+              usePortrait={fit.portrait}
+              useMouseEvents={!sideways}
+              startPage={currentPage}
+              showPageCorners={true}
+              drawShadow={true}
+              startZIndex={10}
+              autoSize={false}
+              className="memories-flipbook"
+              style={{
+                width: fit.portrait ? fit.pageWidth : fit.pageWidth * 2,
+                height: fit.pageHeight,
+              }}
+              onFlip={handleFlip}
+              onChangeState={(e) => setFlipState(e.data)}
+            >
+              {/* Page 0: Hardcover Front (Right) */}
+              <BookCover
+                title="Book of Memories"
+                name={birthdayName || BIRTHDAY.name}
+                subtitle="Captured moments & timeless laughs"
+                isBack={false}
+              />
+
+              {/* Page 1: Intro Dedication (Left) */}
+              <BookNotePage
+                title={`Dear ${birthdayName || BIRTHDAY.name},`}
+                text="Some moments are so special they deserve their own chapter. Here is a little glimpse into our favourite memories together."
+                quote="The best thing about memories is making them with you."
+                pageNum={1}
+                isLeft={true}
+              />
+
+              {/* Inner Photo Pages */}
+              {photosList.map((item, idx) => {
+                const pageNum = idx + 2;
+                const isLeft = pageNum % 2 !== 0;
+                return (
+                  <BookPhotoPage
+                    key={`photo-${idx}`}
+                    photo={item.src}
+                    caption={item.caption}
+                    pageNum={pageNum}
+                    isLeft={isLeft}
+                    canEdit={isAdmin}
+                    onUploadClick={handleUploadClick}
+                    photoIndex={idx}
+                  />
+                );
+              })}
+
+              {/* Outro Dedication Page (Right) */}
+              <BookNotePage
+                title="To Many More..."
+                text="Here's to celebrating another wonderful year of you. May this year be filled with even bigger adventures and endless smiles."
+                quote="May your year ahead be as bright as your smile."
+                pageNum={photosList.length + 2}
+                isLeft={false}
+              />
+
+              {/* Page Last: Hardcover Back (Left) */}
+              <BookCover
+                title="Happy Birthday!"
+                name={birthdayName || BIRTHDAY.name}
+                subtitle="With all my love & gratitude"
+                isBack={true}
+              />
+            </HTMLFlipBook>
+          </div>
+          )}
+          </div>
+
+          <div className="flipbook-controls">
+            <button
+              className="link-btn flip-btn"
+              onClick={flipPrev}
+              disabled={currentPage === 0}
+              aria-label="Previous page"
+            >
+              ← Previous
+            </button>
+            <span className="flip-page-indicator" aria-live="polite">
+              {currentPage === 0
+                ? "Cover (Front)"
+                : currentPage >= totalPages - 1
+                ? "Cover (Back)"
+                : fit?.portrait
+                ? `Page ${currentPage} of ${totalPages - 2}`
+                : `Pages ${currentPage}–${Math.min(currentPage + 1, totalPages - 2)} of ${totalPages - 2}`}
+            </span>
+            <button
+              className="link-btn flip-btn"
+              onClick={flipNext}
+              disabled={currentPage >= totalPages - 1}
+              aria-label="Next page"
+            >
+              Next →
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

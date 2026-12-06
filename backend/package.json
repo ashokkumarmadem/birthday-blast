@@ -1,0 +1,22 @@
+{
+  "name": "birthday-book-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vercel-ready backend for storing per-username memory book images",
+  "type": "module",
+  "main": "api/index.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js"
+  },
+  "dependencies": {
+    "@vercel/blob": "^1.1.1",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "multer": "^2.0.0"
+  }
+}
