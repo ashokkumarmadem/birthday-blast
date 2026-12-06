@@ -9,7 +9,7 @@ import {
   normalizeUsername,
   isValidUsername,
 } from "../../utils/bookApi";
-import { puff, pop, chime } from "../../utils/audio";
+import { puff, pop, chime, bowDraw, arrowTwang } from "../../utils/audio";
 import { heartBurst, centre } from "../../utils/fx";
 
 const STRING_REST = 165;
@@ -179,6 +179,7 @@ export default function ArrowScene({
 
   const release = () => {
     puff();
+    arrowTwang();
     tween(90, (t) =>
       setString(STRING_DRAWN + (STRING_REST - STRING_DRAWN) * t)
     );
@@ -203,6 +204,7 @@ export default function ArrowScene({
     if (shootingRef.current) return;
     shootingRef.current = true;
     restBow();
+    bowDraw();
 
     const pull = (t) =>
       STRING_REST + (STRING_DRAWN - STRING_REST) * (1 - (1 - t) * (1 - t));

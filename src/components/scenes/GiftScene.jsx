@@ -1,6 +1,6 @@
 import { useState, useRef } from "react";
 import { DEFAULT_BIRTHDAY } from "../../config/birthdayData";
-import { pop, tapChime } from "../../utils/audio";
+import { pop, tapChime, giftShake, sparkleChime } from "../../utils/audio";
 import { burst, rain, centre } from "../../utils/fx";
 
 const BALLOON_COL = ["#ffc22e", "#4cc9f0", "#fff4e6", "#ff8a5c", "#3ddbc5", "#ffd25e", "#ff70a6"];
@@ -32,6 +32,7 @@ export default function GiftScene({ hidden, ref, customWishes, onComplete }) {
         );
       }
       pop();
+      giftShake(nextTaps);
     } else {
       // Open box!
       if (boxRef.current) {
@@ -40,6 +41,7 @@ export default function GiftScene({ hidden, ref, customWishes, onComplete }) {
       }
       pop();
       tapChime();
+      sparkleChime();
     }
   };
 

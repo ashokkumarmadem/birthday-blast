@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { DEFAULT_BIRTHDAY } from "../../config/birthdayData";
-import { playSong, pop, tapChime } from "../../utils/audio";
+import { playSong, pop, tapChime, sparkleChime } from "../../utils/audio";
 import { firework, confettiCannon, burst } from "../../utils/fx";
 
 export default function FinaleScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY }) {
@@ -34,6 +34,7 @@ export default function FinaleScene({ hidden, ref, birthdayData = DEFAULT_BIRTHD
 
   const handleConfettiCannon = () => {
     tapChime();
+    sparkleChime();
     confettiCannon(window.innerWidth * 0.2, window.innerHeight * 0.95, -Math.PI / 2.5);
     confettiCannon(window.innerWidth * 0.8, window.innerHeight * 0.95, -Math.PI / 1.6);
     burst(window.innerWidth / 2, window.innerHeight * 0.5, 70, 12);

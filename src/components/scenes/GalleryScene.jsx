@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import {
   fetchGalleryMedia,
   uploadGalleryImage,
@@ -8,31 +8,32 @@ import {
   normalizeUsername,
   isValidUsername,
 } from "../../utils/bookApi";
-import { pop, tapChime, getDummyBookAudioUrl } from "../../utils/audio";
+import { extractImagePalette } from "../../utils/imageUpload";
+import { pop, tapChime, slideWhoosh, shutter } from "../../utils/audio";
 import { burst, centre } from "../../utils/fx";
 
 const DUMMY_GALLERY = [
   {
     index: 0,
-    src: "https://images.unsplash.com/photo-1513151233558-d860c5398176?w=600&auto=format&fit=crop&q=80",
+    src: "https://images.unsplash.com/photo-1513151233558-d860c5398176?w=800&auto=format&fit=crop&q=80",
     caption: "Warm lights & happy smiles",
     isDummy: true,
   },
   {
     index: 1,
-    src: "https://images.unsplash.com/photo-1530103862676-de8c9debad1d?w=600&auto=format&fit=crop&q=80",
+    src: "https://images.unsplash.com/photo-1530103862676-de8c9debad1d?w=800&auto=format&fit=crop&q=80",
     caption: "Moments worth keeping forever",
     isDummy: true,
   },
   {
     index: 2,
-    src: "https://images.unsplash.com/photo-1464349095431-e9a21285b5f3?w=600&auto=format&fit=crop&q=80",
+    src: "https://images.unsplash.com/photo-1464349095431-e9a21285b5f3?w=800&auto=format&fit=crop&q=80",
     caption: "Every celebration together",
     isDummy: true,
   },
   {
     index: 3,
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=800&auto=format&fit=crop&q=80",
     caption: "Always cheering for you",
     isDummy: true,
   },
@@ -56,11 +57,14 @@ export default function GalleryScene({
   const [audioTitle, setAudioTitle] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
-  const [selectedPhoto, setSelectedPhoto] = useState(null);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [showOverview, setShowOverview] = useState(false);
+  const [palette, setPalette] = useState(null);
 
   const imgInputRef = useRef(null);
   const audInputRef = useRef(null);
   const audioElRef = useRef(null);
+  const swipeRef = useRef(null);
 
   useEffect(() => {
     if (!isValidUsername(activeUsername)) return;
@@ -74,6 +78,7 @@ export default function GalleryScene({
         setImages(Array.isArray(res.images) ? res.images : []);
         setAudioUrl(res.audioUrl || null);
         setAudioTitle(res.audioTitle || null);
+        setActiveIdx(0);
         setStatusMessage("");
       })
       .catch(() => {
@@ -88,7 +93,32 @@ export default function GalleryScene({
     };
   }, [activeUsername, refreshKey]);
 
-  const effectiveMusicUrl = audioUrl || getDummyBookAudioUrl();
+  const displayPhotos =
+    images.length > 0
+      ? images.map((img) => ({
+          index: img.index,
+          src: img.url,
+          caption: img.caption || `Memory #${img.index + 1}`,
+          isDummy: false,
+        }))
+      : DUMMY_GALLERY;
+
+  const safeIdx = Math.min(activeIdx, Math.max(0, displayPhotos.length - 1));
+  const activeSlide = displayPhotos[safeIdx] || displayPhotos[0];
+
+  // Extract dynamic background colors whenever active slide image changes
+  useEffect(() => {
+    let active = true;
+    if (!activeSlide?.src) return;
+    extractImagePalette(activeSlide.src).then((colors) => {
+      if (active) setPalette(colors);
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeSlide?.src]);
+
+  const effectiveMusicUrl = audioUrl;
 
   useEffect(() => {
     const el = audioElRef.current;
@@ -100,55 +130,105 @@ export default function GalleryScene({
     }
   }, [hidden, soundOn, effectiveMusicUrl]);
 
-  const displayPhotos =
-    images.length > 0
-      ? images.map((img) => ({
-          index: img.index,
-          src: img.url,
-          caption: img.caption || `Memory #${img.index + 1}`,
-          isDummy: false,
-        }))
-      : DUMMY_GALLERY;
+  const goSlide = useCallback(
+    (nextIdx) => {
+      const len = displayPhotos.length;
+      if (!len) return;
+      const wrapped = ((nextIdx % len) + len) % len;
+      setActiveIdx(wrapped);
+      slideWhoosh();
+      onComplete?.();
+    },
+    [displayPhotos.length, onComplete]
+  );
 
-  const handlePhotoClick = (item, e) => {
-    tapChime();
-    pop();
-    const [x, y] = centre(e.currentTarget);
-    burst(x, y, 22, 7);
-    setSelectedPhoto(item);
-    onComplete?.();
+  // Keyboard navigation inside carousel when visible
+  useEffect(() => {
+    if (hidden) return;
+    const onKey = (e) => {
+      if (
+        document.activeElement?.tagName === "INPUT" ||
+        document.activeElement?.tagName === "TEXTAREA"
+      ) {
+        return;
+      }
+      if (e.key === "ArrowRight") {
+        e.stopPropagation();
+        goSlide(safeIdx + 1);
+      } else if (e.key === "ArrowLeft") {
+        e.stopPropagation();
+        goSlide(safeIdx - 1);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [hidden, safeIdx, goSlide]);
+
+  const handleSlidePointerDown = (e) => {
+    swipeRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleSlidePointerUp = (e) => {
+    if (!swipeRef.current) return;
+    const dx = e.clientX - swipeRef.current.x;
+    const dy = e.clientY - swipeRef.current.y;
+    swipeRef.current = null;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) {
+      goSlide(safeIdx + (dx < 0 ? 1 : -1));
+    }
   };
 
   const handleImageUpload = async (e) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []);
     e.target.value = "";
-    if (!file || !isAdmin) return;
+    if (files.length === 0 || !isAdmin) return;
 
     setIsLoading(true);
-    setStatusMessage("Uploading gallery photo...");
+    let added = [];
     try {
-      const res = await uploadGalleryImage(activeUsername, file);
-      setImages((prev) => [...prev, res.image]);
-      setStatusMessage("Gallery photo added!");
+      for (let i = 0; i < files.length; i++) {
+        setStatusMessage(
+          files.length > 1
+            ? `Uploading image ${i + 1} of ${files.length}...`
+            : "Uploading gallery image..."
+        );
+        const res = await uploadGalleryImage(activeUsername, files[i]);
+        added.push(res.image);
+      }
+      setImages((prev) => {
+        const next = [...prev, ...added];
+        setActiveIdx(next.length - 1);
+        return next;
+      });
+      setStatusMessage(
+        `${added.length} image${added.length === 1 ? "" : "s"} added!`
+      );
       pop();
     } catch (err) {
-      setStatusMessage(err.message || "Failed to upload photo");
+      if (added.length > 0) {
+        setImages((prev) => [...prev, ...added]);
+      }
+      setStatusMessage(err.message || "Failed to upload image");
     } finally {
       setIsLoading(false);
     }
   };
 
   const handleDeleteImage = async (index, e) => {
-    e.stopPropagation();
+    e?.stopPropagation();
     if (!isAdmin) return;
     setIsLoading(true);
-    setStatusMessage("Removing photo...");
+    setStatusMessage("Removing image...");
     try {
       await deleteGalleryImage(activeUsername, index);
-      setImages((prev) => prev.filter((img) => img.index !== index));
-      setStatusMessage("Photo removed");
+      setImages((prev) => {
+        const next = prev.filter((img) => img.index !== index);
+        setActiveIdx((cur) => Math.max(0, Math.min(cur, next.length - 1)));
+        return next;
+      });
+      setStatusMessage("Image removed");
     } catch (err) {
-      setStatusMessage(err.message || "Could not remove photo");
+      setStatusMessage(err.message || "Could not remove image");
     } finally {
       setIsLoading(false);
     }
@@ -182,7 +262,7 @@ export default function GalleryScene({
       await deleteGalleryAudio(activeUsername);
       setAudioUrl(null);
       setAudioTitle(null);
-      setStatusMessage("Reverted to default music");
+      setStatusMessage("Music removed");
     } catch (err) {
       setStatusMessage(err.message || "Failed to remove music");
     } finally {
@@ -190,20 +270,38 @@ export default function GalleryScene({
     }
   };
 
+  const dynamicBgStyle = {
+    background: palette
+      ? `radial-gradient(circle at 60% 40%, ${palette.accent}, ${palette.glow} 45%, ${palette.base} 90%)`
+      : "radial-gradient(circle at 60% 40%, rgba(0, 167, 181, 0.35), rgba(16, 20, 28, 0.92))",
+  };
+
   return (
     <section
       ref={ref}
-      className="scene"
+      className="scene gallery-scene"
       id="gallery"
       data-tone="teal"
       hidden={hidden}
     >
+      {/* Dynamic adaptive background matching the active carousel image */}
+      <div className="gallery-dynamic-bg" style={dynamicBgStyle} aria-hidden="true">
+        {activeSlide?.src && (
+          <div
+            className="gallery-dynamic-blur"
+            style={{ backgroundImage: `url("${activeSlide.src}")` }}
+          />
+        )}
+        <div className="gallery-dynamic-scrim" />
+      </div>
+
       {isAdmin && (
         <>
           <input
             ref={imgInputRef}
             type="file"
             accept="image/*"
+            multiple
             style={{ display: "none" }}
             onChange={handleImageUpload}
           />
@@ -227,16 +325,28 @@ export default function GalleryScene({
         />
       )}
 
-      <div className="copy">
+      <div className="copy gallery-copy">
         <p className="eyebrow rise" style={{ "--i": 0 }}>
           Before the finale
         </p>
         <h1 className="rise" style={{ "--i": 1 }} tabIndex={-1}>
-          Our Photo Gallery
+          Photo Gallery
         </h1>
         <p className="lede rise" style={{ "--i": 2 }}>
-          A collection of favourite moments captured for {birthdayName}. Tap any photo to view it up close!
+          Swipe or tap through the highlights for {birthdayName}.
         </p>
+        <div className="gallery-count-row">
+          <button
+            type="button"
+            className="gallery-count-btn"
+            onClick={() => {
+              tapChime();
+              setShowOverview((v) => !v);
+            }}
+          >
+            🖼️ Total Images: {displayPhotos.length} ({safeIdx + 1} / {displayPhotos.length})
+          </button>
+        </div>
       </div>
 
       <div className="stage gallery-stage" data-gesture="true">
@@ -248,7 +358,7 @@ export default function GalleryScene({
               disabled={isLoading}
               onClick={() => imgInputRef.current?.click()}
             >
-              + Add Gallery Photo
+              + Upload Images
             </button>
             <button
               type="button"
@@ -284,55 +394,118 @@ export default function GalleryScene({
           )
         )}
 
-        <div className="gallery-grid">
-          {displayPhotos.map((item) => (
-            <div
-              key={`${item.index}-${item.src}`}
-              className="gallery-card"
-              role="button"
-              tabIndex={0}
-              onClick={(e) => handlePhotoClick(item, e)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  handlePhotoClick(item, e);
-                }
-              }}
-            >
-              <img src={item.src} alt={item.caption} loading="lazy" />
-              <span className="gallery-caption">{item.caption}</span>
-              {isAdmin && !item.isDummy && (
-                <button
-                  type="button"
-                  className="little-heart-del"
-                  aria-label="Remove gallery photo"
-                  onClick={(e) => handleDeleteImage(item.index, e)}
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-          ))}
+        {/* Carousel Showcase */}
+        <div
+          className="gallery-carousel"
+          onPointerDown={handleSlidePointerDown}
+          onPointerUp={handleSlidePointerUp}
+        >
+          <button
+            type="button"
+            className="carousel-nav-btn prev"
+            aria-label="Previous image"
+            onClick={() => goSlide(safeIdx - 1)}
+          >
+            ‹
+          </button>
+
+          <div
+            className="carousel-frame"
+            onClick={(e) => {
+              shutter();
+              pop();
+              const [x, y] = centre(e.currentTarget);
+              burst(x, y, 24, 7);
+              onComplete?.();
+            }}
+          >
+            {activeSlide && (
+              <>
+                <img
+                  key={activeSlide.src}
+                  src={activeSlide.src}
+                  alt={activeSlide.caption}
+                  className="carousel-img"
+                  draggable={false}
+                />
+                {isAdmin && !activeSlide.isDummy && (
+                  <button
+                    type="button"
+                    className="little-heart-del carousel-del-btn"
+                    aria-label="Remove current gallery photo"
+                    onClick={(e) => handleDeleteImage(activeSlide.index, e)}
+                  >
+                    ✕
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="carousel-nav-btn next"
+            aria-label="Next image"
+            onClick={() => goSlide(safeIdx + 1)}
+          >
+            ›
+          </button>
+        </div>
+
+        <div className="carousel-footer">
+          <div className="carousel-dots" role="tablist" aria-label="Gallery slides">
+            {displayPhotos.map((item, i) => (
+              <button
+                key={`${item.index}-${i}`}
+                type="button"
+                role="tab"
+                aria-selected={i === safeIdx}
+                aria-label={`Image ${i + 1}`}
+                className={`carousel-dot ${i === safeIdx ? "active" : ""}`}
+                onClick={() => goSlide(i)}
+              />
+            ))}
+          </div>
         </div>
       </div>
 
-      {selectedPhoto && (
+      {/* Overview Drawer triggered by the Total Images button */}
+      {showOverview && (
         <div
           className="gallery-lightbox"
           role="dialog"
           aria-modal="true"
-          onClick={() => setSelectedPhoto(null)}
+          onClick={() => setShowOverview(false)}
         >
-          <div className="gallery-lightbox-card" onClick={(e) => e.stopPropagation()}>
-            <img src={selectedPhoto.src} alt={selectedPhoto.caption} />
-            <p>{selectedPhoto.caption}</p>
-            <button
-              type="button"
-              className="book-user-btn primary"
-              onClick={() => setSelectedPhoto(null)}
-            >
-              Close
-            </button>
+          <div
+            className="gallery-overview-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="gallery-overview-header">
+              <strong>All Gallery Images ({displayPhotos.length})</strong>
+              <button
+                type="button"
+                className="book-user-btn primary"
+                onClick={() => setShowOverview(false)}
+              >
+                Close
+              </button>
+            </div>
+            <div className="gallery-overview-grid">
+              {displayPhotos.map((item, i) => (
+                <div
+                  key={`${item.index}-${i}`}
+                  className={`gallery-thumb ${i === safeIdx ? "is-current" : ""}`}
+                  onClick={() => {
+                    goSlide(i);
+                    setShowOverview(false);
+                  }}
+                >
+                  <img src={item.src} alt={item.caption} />
+                  <span>#{i + 1}</span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}

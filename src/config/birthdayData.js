@@ -31,6 +31,8 @@ export const DEFAULT_BIRTHDAY = {
     title: "A Special Note For You",
     message: "Thank you for being the brightest part of every single day. Always keep smiling!",
   },
+  showVideo: false,
+  videoTitle: "A Special Video For You",
 };
 
 const STORAGE_KEY = "birthday_webapp_custom_data_v1";
@@ -119,7 +121,8 @@ export const SCENE_NAMES = [
   "letter",
   "gallery",
   "finale",
-  "specialNote"
+  "specialNote",
+  "video"
 ];
 
 export function getActiveScenes(data) {
@@ -135,6 +138,7 @@ export function getActiveScenes(data) {
   if (data?.showGallery) scenes.push("gallery");
   scenes.push("finale");
   if (data?.showSpecialNote) scenes.push("specialNote");
+  if (data?.showVideo) scenes.push("video");
   return scenes;
 }
 
@@ -146,9 +150,14 @@ export function getNextLabel(sceneName, data) {
     return "One last thing";
   }
   if (sceneName === "finale") {
-    return data?.showSpecialNote ? "One special note" : "Watch it again";
+    if (data?.showSpecialNote) return "One special note";
+    if (data?.showVideo) return "Watch final video";
+    return "Watch it again";
   }
   if (sceneName === "specialNote") {
+    return data?.showVideo ? "Watch final video" : "Watch it again";
+  }
+  if (sceneName === "video") {
     return "Watch it again";
   }
   return NEXT_LABEL[sceneName] || "Next";
@@ -165,6 +174,7 @@ export const NEXT_LABEL = {
   gallery: "One last thing",
   finale: "Watch it again",
   specialNote: "Watch it again",
+  video: "Watch it again",
 };
 
 export const SCENE_TONES = {
@@ -178,4 +188,5 @@ export const SCENE_TONES = {
   gallery: "teal",
   finale: "dark",
   specialNote: "pink",
+  video: "dark",
 };

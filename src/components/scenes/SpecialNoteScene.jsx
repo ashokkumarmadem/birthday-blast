@@ -7,7 +7,7 @@ import {
   normalizeUsername,
   isValidUsername,
 } from "../../utils/bookApi";
-import { pop, tapChime, getDummyBookAudioUrl } from "../../utils/audio";
+import { pop, tapChime } from "../../utils/audio";
 import { heartBurst, centre } from "../../utils/fx";
 
 export default function SpecialNoteScene({
@@ -62,7 +62,7 @@ export default function SpecialNoteScene({
     };
   }, [activeUsername, refreshKey]);
 
-  const effectiveAudioUrl = audioUrl || getDummyBookAudioUrl();
+  const effectiveAudioUrl = audioUrl;
 
   useEffect(() => {
     const el = audioElRef.current;
@@ -127,7 +127,7 @@ export default function SpecialNoteScene({
       await deleteSpecialNoteAudio(activeUsername);
       setAudioUrl(null);
       setAudioTitle(null);
-      setStatusMessage("Reverted to default audio");
+      setStatusMessage("Audio removed");
     } catch (err) {
       setStatusMessage(err.message || "Could not remove audio");
     } finally {
@@ -217,14 +217,16 @@ export default function SpecialNoteScene({
           <p className="special-note-body">{noteMessage}</p>
           <p className="special-note-sign">— {birthdayData.from}</p>
 
-          <button
-            type="button"
-            className="special-note-audio-btn"
-            onClick={handleTogglePlayback}
-          >
-            {isPlaying ? "⏸ Pause Audio" : "▶ Play Special Audio"}
-            {audioTitle ? ` · ${audioTitle}` : ""}
-          </button>
+          {audioUrl && (
+            <button
+              type="button"
+              className="special-note-audio-btn"
+              onClick={handleTogglePlayback}
+            >
+              {isPlaying ? "⏸ Pause Audio" : "▶ Play Special Audio"}
+              {audioTitle ? ` · ${audioTitle}` : ""}
+            </button>
+          )}
         </div>
       </div>
     </section>

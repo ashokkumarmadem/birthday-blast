@@ -2,22 +2,36 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { put, list, del, copy } from "@vercel/blob";
+import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const LOCAL_UPLOADS_DIR = path.resolve(__dirname, "..", "uploads");
 const LOCAL_INDEX_DIR = path.join(LOCAL_UPLOADS_DIR, "_index");
-export const MAX_FILE_SIZE_BYTES = 4 * 1024 * 1024; // 4 MB (safe under Vercel's 4.5 MB limit)
+export const MAX_FILE_SIZE_BYTES = process.env.VERCEL
+  ? Math.floor(4.4 * 1024 * 1024)
+  : 50 * 1024 * 1024;
 
 export const ALLOWED_IMAGE_MIME_TYPES = new Map([
   ["image/jpeg", "jpg"],
   ["image/jpg", "jpg"],
+  ["image/pjpeg", "jpg"],
   ["image/png", "png"],
   ["image/webp", "webp"],
   ["image/gif", "gif"],
   ["image/avif", "avif"],
+  ["image/bmp", "bmp"],
+  ["image/x-ms-bmp", "bmp"],
+  ["image/svg+xml", "svg"],
+  ["image/heic", "heic"],
+  ["image/heif", "heif"],
+  ["image/tiff", "tiff"],
+  ["image/x-icon", "ico"],
+  ["image/vnd.microsoft.icon", "ico"],
 ]);
+
+const IMAGE_EXT_PATTERN = /\.(jpe?g|png|webp|gif|avif|bmp|svg|heic|heif|tiff?|ico)$/i;
 
 export const ALLOWED_AUDIO_MIME_TYPES = new Map([
   ["audio/mpeg", "mp3"],
@@ -77,15 +91,24 @@ export function validateImageFile(file) {
   if (!file) {
     throw new HttpError(400, "No image file provided. Send multipart/form-data with field name 'image'.");
   }
-  const ext = ALLOWED_IMAGE_MIME_TYPES.get(file.mimetype);
+  const mime = String(file.mimetype || "").split(";")[0].trim().toLowerCase();
+  let ext = ALLOWED_IMAGE_MIME_TYPES.get(mime);
+
+  if (!ext && mime.startsWith("image/")) {
+    const sub = mime.slice("image/".length).replace(/[^a-z0-9]/g, "");
+    ext = sub || "png";
+  }
+
+  if (!ext && file.originalname) {
+    const m = IMAGE_EXT_PATTERN.exec(file.originalname);
+    if (m) ext = m[1].toLowerCase().replace("jpeg", "jpg");
+  }
+
   if (!ext) {
-    throw new HttpError(
-      400,
-      `Unsupported image type '${file.mimetype}'. Allowed: JPEG, PNG, WebP, GIF, AVIF.`
-    );
+    throw new HttpError(400, `Unsupported file '${file.mimetype || file.originalname}'. Please upload an image.`);
   }
   if (file.size > MAX_FILE_SIZE_BYTES) {
-    throw new HttpError(413, `Image exceeds ${MAX_FILE_SIZE_BYTES / (1024 * 1024)} MB limit.`);
+    throw new HttpError(413, `Image exceeds ${Math.round(MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB limit.`);
   }
   return ext;
 }
@@ -1081,6 +1104,14 @@ function normalizePersonalizePayload(data = {}) {
     };
   }
 
+  if (typeof data.showVideo === "boolean") {
+    clean.showVideo = data.showVideo;
+  }
+
+  if (typeof data.videoTitle === "string") {
+    clean.videoTitle = data.videoTitle.trim().slice(0, 140);
+  }
+
   return clean;
 }
 
@@ -1958,4 +1989,217 @@ export function deleteArrowAudio(rawUsername) {
     filePrefix: "arrow-aud__",
     metaKey: "arrowMedia",
   });
+}
+
+// ---------------------------------------------------------------------------
+// Ending Video (supports server upload + direct Vercel Blob client upload)
+// ---------------------------------------------------------------------------
+
+const VIDEO_EXT_PATTERN = /\.(mp4|webm|mov|m4v|avi|mkv|ogv)$/i;
+
+export function validateVideoFile(file) {
+  if (!file) {
+    throw new HttpError(400, "No video file provided. Send multipart/form-data with field name 'video'.");
+  }
+  const mime = String(file.mimetype || "").split(";")[0].trim().toLowerCase();
+  let ext = null;
+  if (mime.startsWith("video/")) {
+    ext = mime.slice("video/".length).replace("quicktime", "mov").replace(/[^a-z0-9]/g, "") || "mp4";
+  }
+  if (!ext && file.originalname) {
+    const m = VIDEO_EXT_PATTERN.exec(file.originalname);
+    if (m) ext = m[1].toLowerCase();
+  }
+  if (!ext) {
+    throw new HttpError(400, `Unsupported video file '${file.mimetype || file.originalname}'.`);
+  }
+  if (file.size > MAX_FILE_SIZE_BYTES) {
+    throw new HttpError(413, `Video exceeds ${Math.round(MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB server limit.`);
+  }
+  return ext;
+}
+
+export async function getBookVideo(rawUsername, baseUrl = "") {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+
+  let blobs = null;
+  if (mode === "vercel-blob") {
+    blobs = await listAllBlobsWithPrefix(getUserBlobPrefix(bookKey));
+  }
+  const metadata = await readBookMetadata(mode, bookKey, blobs);
+  const videoMeta = metadata?.videoMedia || {};
+
+  let videoUrl = null;
+  if (mode === "vercel-blob" && blobs) {
+    const prefix = getUserBlobPrefix(bookKey);
+    const vidBlob = blobs.find((b) => b.pathname.slice(prefix.length).startsWith("ending-vid__"));
+    videoUrl = vidBlob ? vidBlob.url : videoMeta.videoUrl || null;
+  } else {
+    const files = await fs.readdir(getUserLocalDir(bookKey), { withFileTypes: true }).catch(() => []);
+    const vidFile = files.find((f) => f.isFile() && f.name.startsWith("ending-vid__"));
+    videoUrl = vidFile ? resolveMediaUrl(mode, bookKey, vidFile.name, null, baseUrl) : null;
+  }
+
+  return {
+    username: ctx.inputUsername,
+    bookKey,
+    storage: mode,
+    videoUrl,
+    videoTitle: videoMeta.videoTitle || null,
+  };
+}
+
+export async function saveBookVideo({ rawUsername, file, titleInput, baseUrl = "" }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+  const ext = validateVideoFile(file);
+
+  const safeName = sanitizeBaseName(file.originalname, "ending-video");
+  const filename = `ending-vid__${Date.now()}__${safeName}.${ext}`;
+  const cleanTitle = String(titleInput || file.originalname || "Surprise Video")
+    .trim()
+    .slice(0, 120);
+
+  if (mode === "vercel-blob") {
+    const prefix = getUserBlobPrefix(bookKey);
+    const existingBlobs = await listAllBlobsWithPrefix(prefix);
+    const prev = existingBlobs.filter((b) =>
+      b.pathname.slice(prefix.length).startsWith("ending-vid__")
+    );
+    const uploaded = await put(`${prefix}${filename}`, file.buffer, {
+      access: "public",
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      contentType: file.mimetype,
+    });
+    if (prev.length > 0) await del(prev.map((b) => b.url));
+    const metadata = await readBookMetadata(mode, bookKey, existingBlobs);
+    await writeBookMetadata(mode, bookKey, {
+      ...(metadata || {}),
+      bookKey,
+      videoMedia: {
+        ...(metadata?.videoMedia || {}),
+        videoFilename: filename,
+        videoUrl: uploaded.url,
+        videoTitle: cleanTitle,
+      },
+    });
+    return { username: ctx.inputUsername, bookKey, videoUrl: uploaded.url, videoTitle: cleanTitle };
+  }
+
+  const userDir = getUserLocalDir(bookKey);
+  await fs.mkdir(userDir, { recursive: true });
+  const files = await fs.readdir(userDir, { withFileTypes: true }).catch(() => []);
+  for (const f of files) {
+    if (f.isFile() && f.name.startsWith("ending-vid__")) {
+      await fs.unlink(path.join(userDir, f.name)).catch(() => {});
+    }
+  }
+  await fs.writeFile(path.join(userDir, filename), file.buffer);
+  const videoUrl = resolveMediaUrl(mode, bookKey, filename, null, baseUrl);
+  const metadata = await readBookMetadata(mode, bookKey);
+  await writeBookMetadata(mode, bookKey, {
+    ...(metadata || {}),
+    bookKey,
+    videoMedia: {
+      ...(metadata?.videoMedia || {}),
+      videoFilename: filename,
+      videoUrl: `/uploads/${bookKey}/${encodeURIComponent(filename)}`,
+      videoTitle: cleanTitle,
+    },
+  });
+  return { username: ctx.inputUsername, bookKey, videoUrl, videoTitle: cleanTitle };
+}
+
+export async function createBookVideoClientToken({ rawUsername, filename: origName }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+  if (mode !== "vercel-blob") {
+    throw new HttpError(400, "Client token upload is only used in Vercel Blob mode.");
+  }
+
+  const extMatch = VIDEO_EXT_PATTERN.exec(origName || "");
+  const ext = extMatch ? extMatch[1].toLowerCase() : "mp4";
+  const safeName = sanitizeBaseName(origName, "ending-video");
+  const filename = `ending-vid__${Date.now()}__${safeName}.${ext}`;
+  const pathname = `${getUserBlobPrefix(bookKey)}${filename}`;
+
+  const clientToken = await generateClientTokenFromReadWriteToken({
+    pathname,
+    allowedContentTypes: ["video/*"],
+    maximumSizeInBytes: 150 * 1024 * 1024,
+    addRandomSuffix: false,
+    allowOverwrite: true,
+  });
+
+  return { clientToken, pathname, filename, bookKey };
+}
+
+export async function completeBookVideoUpload({ rawUsername, url, pathname, titleInput }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+
+  if (!url) {
+    throw new HttpError(400, "Missing uploaded video URL.");
+  }
+
+  const cleanTitle = String(titleInput || "Surprise Video").trim().slice(0, 120);
+  const filename = path.basename(pathname || url);
+
+  if (mode === "vercel-blob") {
+    const prefix = getUserBlobPrefix(bookKey);
+    const existingBlobs = await listAllBlobsWithPrefix(prefix);
+    const prev = existingBlobs.filter(
+      (b) => b.pathname.slice(prefix.length).startsWith("ending-vid__") && b.url !== url
+    );
+    if (prev.length > 0) await del(prev.map((b) => b.url));
+  }
+
+  const metadata = await readBookMetadata(mode, bookKey);
+  await writeBookMetadata(mode, bookKey, {
+    ...(metadata || {}),
+    bookKey,
+    videoMedia: {
+      ...(metadata?.videoMedia || {}),
+      videoFilename: filename,
+      videoUrl: url,
+      videoTitle: cleanTitle,
+    },
+  });
+
+  return { username: ctx.inputUsername, bookKey, videoUrl: url, videoTitle: cleanTitle };
+}
+
+export async function deleteBookVideo(rawUsername) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+
+  if (mode === "vercel-blob") {
+    const prefix = getUserBlobPrefix(bookKey);
+    const blobs = await listAllBlobsWithPrefix(prefix);
+    const prev = blobs.filter((b) => b.pathname.slice(prefix.length).startsWith("ending-vid__"));
+    if (prev.length > 0) await del(prev.map((b) => b.url));
+  } else {
+    const userDir = getUserLocalDir(bookKey);
+    const files = await fs.readdir(userDir, { withFileTypes: true }).catch(() => []);
+    for (const f of files) {
+      if (f.isFile() && f.name.startsWith("ending-vid__")) {
+        await fs.unlink(path.join(userDir, f.name)).catch(() => {});
+      }
+    }
+  }
+
+  const metadata = await readBookMetadata(mode, bookKey);
+  const videoMedia = { ...(metadata?.videoMedia || {}) };
+  delete videoMedia.videoFilename;
+  delete videoMedia.videoUrl;
+  delete videoMedia.videoTitle;
+  await writeBookMetadata(mode, bookKey, { ...(metadata || {}), bookKey, videoMedia });
+  return { username: ctx.inputUsername, bookKey, deleted: true };
 }

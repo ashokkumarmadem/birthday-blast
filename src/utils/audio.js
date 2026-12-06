@@ -535,3 +535,172 @@ export function getDummyBookAudioUrl() {
   cachedDummyAudioUrl = URL.createObjectURL(blob);
   return cachedDummyAudioUrl;
 }
+
+/**
+ * Smooth air whoosh for scene wipe transitions.
+ */
+export function whoosh(forward = true) {
+  ensureAudio();
+  if (!ac || !master || !soundOn) return;
+  const t = ac.currentTime;
+  const dur = 0.34;
+  const len = Math.floor(ac.sampleRate * dur);
+  const buf = ac.createBuffer(1, len, ac.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    const p = i / len;
+    d[i] = (Math.random() * 2 - 1) * Math.sin(p * Math.PI) * 0.7;
+  }
+  const s = ac.createBufferSource();
+  const f = ac.createBiquadFilter();
+  const g = ac.createGain();
+  f.type = "bandpass";
+  f.Q.value = 1.4;
+  f.frequency.setValueAtTime(forward ? 280 : 1200, t);
+  f.frequency.exponentialRampToValueAtTime(forward ? 1400 : 320, t + dur);
+  g.gain.setValueAtTime(0.001, t);
+  g.gain.linearRampToValueAtTime(0.24, t + dur * 0.4);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.buffer = buf;
+  s.connect(f);
+  f.connect(g);
+  g.connect(master);
+  s.start(t);
+}
+
+/**
+ * Subtle tension creak when pulling back the bowstring.
+ */
+export function bowDraw() {
+  ensureAudio();
+  if (!ac || !master || !soundOn) return;
+  const t = ac.currentTime;
+  const o = ac.createOscillator();
+  const g = ac.createGain();
+  o.type = "triangle";
+  o.frequency.setValueAtTime(140, t);
+  o.frequency.exponentialRampToValueAtTime(240, t + 0.35);
+  g.gain.setValueAtTime(0.001, t);
+  g.gain.linearRampToValueAtTime(0.11, t + 0.12);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+  o.connect(g);
+  g.connect(master);
+  o.start(t);
+  o.stop(t + 0.4);
+}
+
+/**
+ * Elastic bowstring twang when the arrow is released.
+ */
+export function arrowTwang() {
+  ensureAudio();
+  if (!ac || !master || !soundOn) return;
+  const t = ac.currentTime;
+  const o = ac.createOscillator();
+  const g = ac.createGain();
+  o.type = "triangle";
+  o.frequency.setValueAtTime(320, t);
+  o.frequency.exponentialRampToValueAtTime(115, t + 0.24);
+  g.gain.setValueAtTime(0.32, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.26);
+  o.connect(g);
+  g.connect(master);
+  o.start(t);
+  o.stop(t + 0.28);
+}
+
+/**
+ * Playful gift box rattle on taps before opening.
+ */
+export function giftShake(step = 1) {
+  ensureAudio();
+  if (!ac || !master || !soundOn) return;
+  const base = 360 + step * 90;
+  [0, 0.09].forEach((dt, i) => {
+    const t = ac.currentTime + dt;
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(base + i * 70, t);
+    o.frequency.exponentialRampToValueAtTime(base * 0.65, t + 0.08);
+    g.gain.setValueAtTime(0.22, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+    o.connect(g);
+    g.connect(master);
+    o.start(t);
+    o.stop(t + 0.1);
+  });
+}
+
+/**
+ * Rising sparkle arpeggio for celebrations, gift opens, and special moments.
+ */
+export function sparkleChime() {
+  ensureAudio();
+  if (!ac || !master || !soundOn) return;
+  const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+  let t = ac.currentTime + 0.02;
+  notes.forEach((f) => {
+    chime(f, t, 0.9, 0.16);
+    t += 0.07;
+  });
+}
+
+/**
+ * Crisp wax-seal snap and paper unfold rustle for the letter scene.
+ */
+export function envelopeRustle() {
+  ensureAudio();
+  if (!ac || !master || !soundOn) return;
+  const t = ac.currentTime;
+  const dur = 0.42;
+  const len = Math.floor(ac.sampleRate * dur);
+  const buf = ac.createBuffer(1, len, ac.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    const env = Math.sin((i / len) * Math.PI);
+    d[i] = (Math.random() * 2 - 1) * env;
+  }
+  const s = ac.createBufferSource();
+  const f = ac.createBiquadFilter();
+  const g = ac.createGain();
+  f.type = "bandpass";
+  f.frequency.setValueAtTime(1400, t);
+  f.frequency.exponentialRampToValueAtTime(2400, t + dur);
+  f.Q.value = 0.9;
+  g.gain.setValueAtTime(0.2, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.buffer = buf;
+  s.connect(f);
+  f.connect(g);
+  g.connect(master);
+  s.start(t);
+}
+
+/**
+ * Light slide transition sound for the photo gallery carousel.
+ */
+export function slideWhoosh() {
+  ensureAudio();
+  if (!ac || !master || !soundOn) return;
+  const t = ac.currentTime;
+  const dur = 0.16;
+  const len = Math.floor(ac.sampleRate * dur);
+  const buf = ac.createBuffer(1, len, ac.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  }
+  const s = ac.createBufferSource();
+  const f = ac.createBiquadFilter();
+  const g = ac.createGain();
+  f.type = "highpass";
+  f.frequency.value = 1800;
+  g.gain.setValueAtTime(0.14, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.buffer = buf;
+  s.connect(f);
+  f.connect(g);
+  g.connect(master);
+  s.start(t);
+}

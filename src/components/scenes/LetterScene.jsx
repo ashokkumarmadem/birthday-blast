@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { DEFAULT_BIRTHDAY } from "../../config/birthdayData";
-import { pop, tapChime } from "../../utils/audio";
+import { pop, tapChime, envelopeRustle, sparkleChime } from "../../utils/audio";
 import { heartBurst, centre } from "../../utils/fx";
 
 export default function LetterScene({ hidden, ref, customLetter, customFrom, onComplete }) {
@@ -17,6 +17,7 @@ export default function LetterScene({ hidden, ref, customLetter, customFrom, onC
     setIsOpening(true);
     pop();
     tapChime();
+    envelopeRustle();
 
     if (envRef.current) {
       const [x, y] = centre(envRef.current);
@@ -26,6 +27,7 @@ export default function LetterScene({ hidden, ref, customLetter, customFrom, onC
     const isReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     timerRef.current = setTimeout(() => {
       setIsOpen(true);
+      sparkleChime();
       onComplete?.();
     }, isReduced ? 0 : 1050);
   };

@@ -5,6 +5,7 @@ import {
   saveUserPersonalize,
   uploadGalleryAudio,
   uploadSpecialNoteAudio,
+  uploadBookVideo,
 } from "../utils/bookApi";
 import { tapChime, pop } from "../utils/audio";
 import { burst } from "../utils/fx";
@@ -48,6 +49,12 @@ export default function CustomizerModal({
     birthdayData.specialNote?.message || DEFAULT_BIRTHDAY.specialNote.message
   );
   const [specialAudioFile, setSpecialAudioFile] = useState(null);
+  const [showVideo, setShowVideo] = useState(Boolean(birthdayData.showVideo));
+  const [videoTitle, setVideoTitle] = useState(
+    birthdayData.videoTitle || DEFAULT_BIRTHDAY.videoTitle
+  );
+  const [videoFile, setVideoFile] = useState(null);
+  const [uploadStatus, setUploadStatus] = useState("");
 
   const syncFromProps = (data) => {
     setName(data.name);
@@ -65,6 +72,8 @@ export default function CustomizerModal({
     setSpecialMessage(
       data.specialNote?.message || DEFAULT_BIRTHDAY.specialNote.message
     );
+    setShowVideo(Boolean(data.showVideo));
+    setVideoTitle(data.videoTitle || DEFAULT_BIRTHDAY.videoTitle);
   };
 
   useEffect(() => {
@@ -74,8 +83,10 @@ export default function CustomizerModal({
   const handleOpen = () => {
     tapChime();
     setSaveError("");
+    setUploadStatus("");
     setGalleryAudioFile(null);
     setSpecialAudioFile(null);
+    setVideoFile(null);
     syncFromProps(birthdayData);
     setIsOpen(true);
   };
@@ -109,20 +120,34 @@ export default function CustomizerModal({
         title: specialTitle.trim() || DEFAULT_BIRTHDAY.specialNote.title,
         message: specialMessage.trim() || DEFAULT_BIRTHDAY.specialNote.message,
       },
+      showVideo,
+      videoTitle: videoTitle.trim() || DEFAULT_BIRTHDAY.videoTitle,
     };
 
     setIsSaving(true);
+    setUploadStatus("Saving settings...");
     try {
       const res = await saveUserPersonalize(activeFolder, payload);
 
       if (showGallery && galleryAudioFile) {
+        setUploadStatus("Uploading gallery music...");
         await uploadGalleryAudio(activeFolder, galleryAudioFile, galleryAudioFile.name);
       }
       if (showSpecialNote && specialAudioFile) {
+        setUploadStatus("Uploading special note audio...");
         await uploadSpecialNoteAudio(
           activeFolder,
           specialAudioFile,
           specialAudioFile.name
+        );
+      }
+      if (showVideo && videoFile) {
+        setUploadStatus("Uploading video...");
+        await uploadBookVideo(
+          activeFolder,
+          videoFile,
+          payload.videoTitle,
+          (pct) => setUploadStatus(`Uploading video (${pct}%)...`)
         );
       }
 
@@ -143,11 +168,16 @@ export default function CustomizerModal({
             ? saved.showSpecialNote
             : payload.showSpecialNote,
         specialNote: saved.specialNote || payload.specialNote,
+        showVideo:
+          saved.showVideo !== undefined ? saved.showVideo : payload.showVideo,
+        videoTitle: saved.videoTitle || payload.videoTitle,
       };
       saveBirthdayData(updated);
       onUpdateBirthdayData(updated);
       setGalleryAudioFile(null);
       setSpecialAudioFile(null);
+      setVideoFile(null);
+      setUploadStatus("");
       pop();
       burst(window.innerWidth / 2, window.innerHeight / 2, 50, 9);
       setIsOpen(false);
@@ -178,6 +208,7 @@ export default function CustomizerModal({
     syncFromProps(DEFAULT_BIRTHDAY);
     setGalleryAudioFile(null);
     setSpecialAudioFile(null);
+    setVideoFile(null);
     tapChime();
   };
 
@@ -406,6 +437,49 @@ export default function CustomizerModal({
                 )}
               </div>
 
+              {/* Optional Ending Video Section Checkbox */}
+              <div className="customizer-check-card">
+                <label className="customizer-checkbox-row" htmlFor="c-show-video">
+                  <input
+                    id="c-show-video"
+                    type="checkbox"
+                    checked={showVideo}
+                    onChange={(e) => setShowVideo(e.target.checked)}
+                    disabled={isSaving}
+                  />
+                  <span>Show Video at the end</span>
+                </label>
+                {showVideo && (
+                  <div className="customizer-subfields">
+                    <div className="form-group">
+                      <label htmlFor="c-video-title">Video Title</label>
+                      <input
+                        id="c-video-title"
+                        type="text"
+                        value={videoTitle}
+                        onChange={(e) => setVideoTitle(e.target.value)}
+                        placeholder="A Special Video For You"
+                        disabled={isSaving}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label htmlFor="c-video-file">
+                        Upload Video File (also editable on Video page)
+                      </label>
+                      <input
+                        id="c-video-file"
+                        type="file"
+                        accept="video/*"
+                        disabled={isSaving}
+                        onChange={(e) =>
+                          setVideoFile(e.target.files?.[0] || null)
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {saveError && (
                 <div className="auth-alert auth-alert-error" role="alert">
                   <span>{saveError}</span>
@@ -433,7 +507,7 @@ export default function CustomizerModal({
                   {isSaving ? (
                     <span className="btn-loader-wrap">
                       <span className="api-spinner" aria-hidden="true" />
-                      <span>Saving...</span>
+                      <span>{uploadStatus || "Saving..."}</span>
                     </span>
                   ) : (
                     "Save & Apply"

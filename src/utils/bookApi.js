@@ -1,3 +1,6 @@
+import { put as putClientBlob } from "@vercel/blob/client";
+import { prepareImageForUpload } from "./imageUpload";
+
 const RAW_API_URL = (import.meta.env.VITE_API_URL || "").trim().replace(/\/+$/, "");
 
 export function getApiBaseUrl() {
@@ -95,8 +98,9 @@ export async function uploadUserBookImage(username, file, index, caption) {
     throw new Error("Username must be 2-40 characters (letters, numbers, - or _).");
   }
 
+  const optimized = await prepareImageForUpload(file);
   const formData = new FormData();
-  formData.append("image", file);
+  formData.append("image", optimized);
   if (index !== undefined && index !== null) {
     formData.append("index", String(index));
   }
@@ -227,8 +231,9 @@ export async function fetchArrowMedia(username) {
 
 export async function uploadArrowImage(username, file) {
   const clean = normalizeUsername(username);
+  const optimized = await prepareImageForUpload(file);
   const formData = new FormData();
-  formData.append("image", file);
+  formData.append("image", optimized);
   const res = await fetch(
     `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/arrow/image`,
     {
@@ -288,8 +293,9 @@ export async function fetchHeartsMedia(username) {
 
 export async function uploadHeartsImage(username, file, index, caption) {
   const clean = normalizeUsername(username);
+  const optimized = await prepareImageForUpload(file);
   const formData = new FormData();
-  formData.append("image", file);
+  formData.append("image", optimized);
   if (index !== undefined && index !== null) {
     formData.append("index", String(index));
   }
@@ -355,8 +361,9 @@ export async function fetchGalleryMedia(username) {
 
 export async function uploadGalleryImage(username, file, index, caption) {
   const clean = normalizeUsername(username);
+  const optimized = await prepareImageForUpload(file);
   const formData = new FormData();
-  formData.append("image", file);
+  formData.append("image", optimized);
   if (index !== undefined && index !== null) {
     formData.append("index", String(index));
   }
@@ -441,6 +448,82 @@ export async function deleteSpecialNoteAudio(username) {
   const clean = normalizeUsername(username);
   const res = await fetch(
     `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/special-note/audio`,
+    {
+      method: "DELETE",
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function fetchBookVideo(username) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/video`
+  );
+  return parseJsonResponse(res);
+}
+
+export async function uploadBookVideo(username, file, title, onProgress) {
+  const clean = normalizeUsername(username);
+  const videoTitle = (typeof title === "string" && title.trim()) || file.name || "Surprise Video";
+
+  // For larger videos (> 3.5 MB), try direct Vercel Blob client upload first to bypass 4.5 MB serverless cap
+  if (file.size > 3.5 * 1024 * 1024) {
+    const tokenRes = await fetch(
+      `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/video/client-token`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name }),
+      }
+    );
+    if (tokenRes.ok) {
+      const { clientToken, pathname } = await tokenRes.json();
+      const uploaded = await putClientBlob(pathname, file, {
+        access: "public",
+        token: clientToken,
+        multipart: true,
+        contentType: file.type || "video/mp4",
+        onUploadProgress: onProgress
+          ? (ev) => onProgress(Math.round(ev.percentage || 0))
+          : undefined,
+      });
+
+      const completeRes = await fetch(
+        `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/video/complete`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: uploaded.url,
+            pathname: uploaded.pathname,
+            title: videoTitle,
+          }),
+        }
+      );
+      return parseJsonResponse(completeRes);
+    }
+  }
+
+  // Direct multipart upload (used locally or for <= 3.5 MB videos on Vercel)
+  const formData = new FormData();
+  formData.append("video", file);
+  formData.append("title", videoTitle);
+
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/video`,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function deleteBookVideo(username) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/video`,
     {
       method: "DELETE",
     }

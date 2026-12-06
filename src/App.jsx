@@ -12,7 +12,7 @@ import {
   normalizeUsername,
   isValidUsername,
 } from "./utils/bookApi";
-import { ensureAudio, setSound, isSoundOn } from "./utils/audio";
+import { ensureAudio, setSound, isSoundOn, whoosh } from "./utils/audio";
 import { centre } from "./utils/fx";
 import Navigation from "./components/Navigation";
 import FxCanvas from "./components/FxCanvas";
@@ -31,6 +31,7 @@ import LetterScene from "./components/scenes/LetterScene";
 import GalleryScene from "./components/scenes/GalleryScene";
 import FinaleScene from "./components/scenes/FinaleScene";
 import SpecialNoteScene from "./components/scenes/SpecialNoteScene";
+import VideoScene from "./components/scenes/VideoScene";
 
 const CREATE_USER_ROUTE = "/admin/create-user";
 const MANAGE_USERS_ROUTE = "/admin/users";
@@ -73,7 +74,7 @@ function HomeExperience({
 
   const activeScenes = useMemo(
     () => getActiveScenes(birthdayData),
-    [birthdayData.showGallery, birthdayData.showSpecialNote]
+    [birthdayData.showGallery, birthdayData.showSpecialNote, birthdayData.showVideo]
   );
 
   const getInitialIndex = () => {
@@ -138,6 +139,7 @@ function HomeExperience({
       const fromEl = sceneRefs.current[currentIndex];
       const toEl = sceneRefs.current[targetIndex];
       const forward = targetIndex > currentIndex;
+      whoosh(forward);
 
       if (toEl) {
         toEl.hidden = false;
@@ -390,6 +392,7 @@ function HomeExperience({
         const galleryIdx = activeScenes.indexOf("gallery");
         const finaleIdx = activeScenes.indexOf("finale");
         const specialNoteIdx = activeScenes.indexOf("specialNote");
+        const videoIdx = activeScenes.indexOf("video");
         return (
           <>
             {galleryIdx >= 0 && (
@@ -422,6 +425,19 @@ function HomeExperience({
                 birthdayData={birthdayData}
                 refreshKey={mediaRefreshKey}
                 onComplete={() => markComplete("specialNote")}
+              />
+            )}
+            {videoIdx >= 0 && (
+              <VideoScene
+                key={`video-${resetKey}`}
+                ref={(el) => (sceneRefs.current[videoIdx] = el)}
+                hidden={currentIndex !== videoIdx}
+                username={bookFolderUser}
+                role={verifiedUser?.role || "user"}
+                soundOn={soundOn}
+                birthdayData={birthdayData}
+                refreshKey={mediaRefreshKey}
+                onComplete={() => markComplete("video")}
               />
             )}
           </>

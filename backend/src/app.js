@@ -40,6 +40,11 @@ import {
   getSpecialNoteMedia,
   saveSpecialNoteAudio,
   deleteSpecialNoteAudio,
+  getBookVideo,
+  saveBookVideo,
+  createBookVideoClientToken,
+  completeBookVideoUpload,
+  deleteBookVideo,
 } from "./storage.js";
 
 const app = express();
@@ -505,6 +510,63 @@ app.delete(
   "/api/books/:username/special-note/audio",
   asyncHandler(async (req, res) => {
     const result = await deleteSpecialNoteAudio(req.params.username);
+    res.json(result);
+  })
+);
+
+// Ending Video (at the very end)
+app.get(
+  "/api/books/:username/video",
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await getBookVideo(req.params.username, baseUrl);
+    res.json(result);
+  })
+);
+
+app.post(
+  "/api/books/:username/video",
+  upload.single("video"),
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await saveBookVideo({
+      rawUsername: req.params.username,
+      file: req.file,
+      titleInput: req.body?.title,
+      baseUrl,
+    });
+    res.status(201).json(result);
+  })
+);
+
+app.post(
+  "/api/books/:username/video/client-token",
+  asyncHandler(async (req, res) => {
+    const result = await createBookVideoClientToken({
+      rawUsername: req.params.username,
+      filename: req.body?.filename,
+    });
+    res.json(result);
+  })
+);
+
+app.post(
+  "/api/books/:username/video/complete",
+  asyncHandler(async (req, res) => {
+    const result = await completeBookVideoUpload({
+      rawUsername: req.params.username,
+      url: req.body?.url,
+      pathname: req.body?.pathname,
+      titleInput: req.body?.title,
+    });
+    res.status(201).json(result);
+  })
+);
+
+app.delete(
+  "/api/books/:username/video",
+  asyncHandler(async (req, res) => {
+    const result = await deleteBookVideo(req.params.username);
     res.json(result);
   })
 );
