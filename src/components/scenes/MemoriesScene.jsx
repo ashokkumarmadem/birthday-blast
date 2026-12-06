@@ -7,86 +7,74 @@ import {
   fetchUserBookAudio,
   uploadUserBookAudio,
   deleteUserBookAudio,
+  saveBookSettings,
   normalizeUsername,
   isValidUsername,
 } from "../../utils/bookApi";
-import { pageFlipSound, pop } from "../../utils/audio";
+import { pageFlipSound, pop, getDummyBookAudioUrl } from "../../utils/audio";
 import { burst } from "../../utils/fx";
 
-const DEFAULT_ALBUM_PHOTOS = [
-  {
-    src: "https://images.unsplash.com/photo-1513151233558-d860c5398176?w=600&auto=format&fit=crop&q=80",
-    caption: "The start of an unforgettable journey",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1530103862676-de8c9debad1d?w=600&auto=format&fit=crop&q=80",
-    caption: "Laughter, magic, and sweet moments",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1464349095431-e9a21285b5f3?w=600&auto=format&fit=crop&q=80",
-    caption: "Adventures in our favourite places",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
-  {
-    src: "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
-    caption: "To all the memories we haven't made yet",
-  },
+const RANDOM_BOOK_CAPTIONS = [
+  "The start of an unforgettable journey",
+  "Laughter, magic, and sweet moments",
+  "Adventures in our favourite places",
+  "To all the memories we haven't made yet",
+  "Every smile here tells a story",
+  "Little moments that mean everything",
+  "Sunshine, late nights, and endless laughs",
+  "Frozen in time, cherished forever",
+  "The best days are the ones spent together",
+  "A chapter full of warmth and joy",
+  "Golden hours and happy hearts",
+  "Thankful for every memory with you",
+  "Where good times turn into lifelong stories",
+  "Pure happiness captured in a single frame",
+  "Still smiling every time we look at this",
+  "Moments worth reliving a hundred times",
+  "Here's to more chaos and inside jokes",
+  "A little piece of our favourite day",
+  "Nothing beats memories made together",
+  "Forever grateful for days like this",
 ];
+
+const DUMMY_PHOTO_POOL = [
+  "https://images.unsplash.com/photo-1513151233558-d860c5398176?w=600&auto=format&fit=crop&q=80",
+  "https://images.unsplash.com/photo-1530103862676-de8c9debad1d?w=600&auto=format&fit=crop&q=80",
+  "https://images.unsplash.com/photo-1464349095431-e9a21285b5f3?w=600&auto=format&fit=crop&q=80",
+  "https://images.unsplash.com/photo-1527529482837-4698179dc6ce?w=600&auto=format&fit=crop&q=80",
+  "https://images.unsplash.com/photo-1513151233558-d860c5398176?w=600&auto=format&fit=crop&q=80",
+  "https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=600&auto=format&fit=crop&q=80",
+];
+
+function buildShuffledCaptions() {
+  const arr = [...RANDOM_BOOK_CAPTIONS];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function buildAlbumPages(count, savedImages = [], captionDeck = RANDOM_BOOK_CAPTIONS) {
+  const safeCount = Math.max(1, Math.min(50, Number.parseInt(count, 10) || 18));
+  const byIndex = new Map();
+  for (const img of savedImages) {
+    if (img && Number.isInteger(img.index) && img.index >= 0) {
+      byIndex.set(img.index, img);
+    }
+  }
+
+  return Array.from({ length: safeCount }, (_, idx) => {
+    const saved = byIndex.get(idx);
+    const randomCaption = captionDeck[idx % captionDeck.length];
+    return {
+      src: saved?.url || DUMMY_PHOTO_POOL[idx % DUMMY_PHOTO_POOL.length],
+      caption: saved?.caption || randomCaption,
+    };
+  });
+}
+
+const DEFAULT_ALBUM_PHOTOS = buildAlbumPages(18, []);
 
 // Hardcover Front or Back (Overhang leather-look binding)
 const BookCover = React.forwardRef(({ title, subtitle, isBack, name }, ref) => {
@@ -218,7 +206,13 @@ export default function MemoriesScene({
   const activeUsername = normalizeUsername(username) || "superstar";
   const [statusMessage, setStatusMessage] = useState("");
   const [isSyncing, setIsSyncing] = useState(false);
-  const [photosList, setPhotosList] = useState(basePhotos);
+  const [pageCountInput, setPageCountInput] = useState(18);
+  const [pendingAudioFile, setPendingAudioFile] = useState(null);
+  const [savedImages, setSavedImages] = useState([]);
+  const [captionDeck] = useState(() => buildShuffledCaptions());
+  const [photosList, setPhotosList] = useState(() =>
+    buildAlbumPages(18, [], captionDeck)
+  );
   const [audioTrack, setAudioTrack] = useState(null);
   const [currentPage, setCurrentPage] = useState(0);
   const [hasInteracted, setHasInteracted] = useState(false);
@@ -237,7 +231,7 @@ export default function MemoriesScene({
     onUpdatePhotosRef.current = onUpdatePhotos;
   }, [onUpdatePhotos]);
 
-  // Fetch images and audio ONCE per activeUsername (prevents polling loop)
+  // Fetch images, pageCount, and audio ONCE per activeUsername (prevents polling loop)
   useEffect(() => {
     if (!isValidUsername(activeUsername)) return;
     let cancelled = false;
@@ -252,32 +246,31 @@ export default function MemoriesScene({
         ]);
         if (cancelled) return;
 
-        const merged = DEFAULT_ALBUM_PHOTOS.map((item) => ({ ...item }));
-        for (const img of imgData.images || []) {
-          if (img.index >= 0 && img.index < merged.length) {
-            merged[img.index] = {
-              src: img.url,
-              caption: img.caption || merged[img.index].caption,
-            };
-          } else if (img.index >= merged.length) {
-            merged[img.index] = {
-              src: img.url,
-              caption: img.caption || `Memory #${img.index + 1}`,
-            };
-          }
-        }
+        const remoteImages = imgData.images || [];
+        const maxSavedIndex = remoteImages.reduce(
+          (max, img) => Math.max(max, img.index ?? -1),
+          -1
+        );
+        const resolvedCount =
+          imgData.pageCount || Math.max(18, maxSavedIndex + 1);
+
+        const merged = buildAlbumPages(resolvedCount, remoteImages, captionDeck);
+        setSavedImages(remoteImages);
+        setPageCountInput(resolvedCount);
         setPhotosList(merged);
         onUpdatePhotosRef.current?.(merged);
         setAudioTrack((audioData.audio || [])[0] || null);
 
-        const count = imgData.images?.length || 0;
+        const count = remoteImages.length;
         setStatusMessage(
           count > 0
-            ? `${count} saved photo${count === 1 ? "" : "s"} in @${activeUsername}`
-            : `Folder @${activeUsername} ready`
+            ? `${count} saved photo${count === 1 ? "" : "s"} · ${resolvedCount} pages`
+            : `${resolvedCount} pages ready (dummy media shown)`
         );
       } catch (err) {
         if (!cancelled) {
+          const fallback = buildAlbumPages(18, [], captionDeck);
+          setPhotosList(fallback);
           setStatusMessage(`Offline preview (${err.message})`);
         }
       } finally {
@@ -291,18 +284,20 @@ export default function MemoriesScene({
     return () => {
       cancelled = true;
     };
-  }, [activeUsername]);
+  }, [activeUsername, captionDeck]);
 
-  // Play custom background audio when memories scene is visible and sound is enabled
+  const effectiveAudioUrl = audioTrack?.url || getDummyBookAudioUrl();
+
+  // Play custom or dummy background audio when memories scene is visible and sound is enabled
   useEffect(() => {
     const el = audioElRef.current;
-    if (!el || !audioTrack?.url) return;
+    if (!el || !effectiveAudioUrl) return;
     if (!hidden && soundOn) {
       el.play().catch(() => {});
     } else {
       el.pause();
     }
-  }, [hidden, soundOn, audioTrack]);
+  }, [hidden, soundOn, effectiveAudioUrl]);
 
   // Total pages: Front Cover + Note + Photos + Outro Note + Back Cover
   const totalPages = photosList.length + 4;
@@ -413,20 +408,47 @@ export default function MemoriesScene({
     fileInputRef.current?.click();
   };
 
-  const handleAudioFileChange = async (e) => {
+  const handleAudioFileChange = (e) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file || !isAdmin) return;
+    setPendingAudioFile(file);
+    setStatusMessage(`Selected audio: ${file.name} (click Save Book)`);
+  };
 
+  const handleBookFormSubmit = async (e) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+
+    const cleanCount = Math.max(1, Math.min(50, Number.parseInt(pageCountInput, 10) || 18));
     setIsSyncing(true);
-    setStatusMessage(`Uploading audio to @${activeUsername}...`);
+    setStatusMessage("Saving book setup...");
     try {
-      const res = await uploadUserBookAudio(activeUsername, file, 0, file.name);
-      setAudioTrack(res.audio);
-      setStatusMessage(`Audio saved: ${res.audio.title}`);
+      await saveBookSettings(activeUsername, cleanCount);
+
+      if (pendingAudioFile) {
+        setStatusMessage(`Uploading audio ${pendingAudioFile.name}...`);
+        const res = await uploadUserBookAudio(
+          activeUsername,
+          pendingAudioFile,
+          0,
+          pendingAudioFile.name
+        );
+        setAudioTrack(res.audio);
+        setPendingAudioFile(null);
+      }
+
+      const rebuilt = buildAlbumPages(cleanCount, savedImages, captionDeck);
+      setPageCountInput(cleanCount);
+      setPhotosList(rebuilt);
+      onUpdatePhotosRef.current?.(rebuilt);
+      if (currentPage >= cleanCount + 4) {
+        setCurrentPage(0);
+      }
+      setStatusMessage(`Saved ${cleanCount} pages to @${activeUsername}`);
       pop();
     } catch (err) {
-      setStatusMessage(err.message || "Audio upload failed");
+      setStatusMessage(err.message || "Could not save book settings");
     } finally {
       setIsSyncing(false);
     }
@@ -435,10 +457,11 @@ export default function MemoriesScene({
   const handleRemoveAudio = async () => {
     if (!isAdmin || !audioTrack) return;
     setIsSyncing(true);
+    setStatusMessage("Removing audio...");
     try {
       await deleteUserBookAudio(activeUsername, audioTrack.index ?? 0);
       setAudioTrack(null);
-      setStatusMessage("Audio removed");
+      setStatusMessage("Audio removed (dummy audio active)");
     } catch (err) {
       setStatusMessage(err.message || "Could not remove audio");
     } finally {
@@ -470,9 +493,13 @@ export default function MemoriesScene({
         src: result.image.url,
         caption: result.image.caption || currentCaption,
       };
+      setSavedImages((prev) => [
+        ...prev.filter((item) => item.index !== targetIdx),
+        result.image,
+      ]);
       setPhotosList(updated);
       onUpdatePhotosRef.current?.(updated);
-      setStatusMessage(`Saved to @${activeUsername} folder`);
+      setStatusMessage(`Saved page ${targetIdx + 1} to @${activeUsername}`);
       pop();
       burst(window.innerWidth / 2, window.innerHeight / 2, 45, 9);
     } catch (err) {
@@ -509,10 +536,10 @@ export default function MemoriesScene({
         </>
       )}
 
-      {audioTrack?.url && (
+      {effectiveAudioUrl && (
         <audio
           ref={audioElRef}
-          src={audioTrack.url}
+          src={effectiveAudioUrl}
           loop
           preload="auto"
           style={{ display: "none" }}
@@ -547,16 +574,36 @@ export default function MemoriesScene({
 
       <div className="stage" data-gesture="true">
         <div className="flipbook-stage-wrapper">
-          {isAdmin && (
-            <div className="book-user-bar">
-              <span className="book-user-label">Folder: @{activeUsername}</span>
+          {isAdmin ? (
+            <form className="book-user-bar" onSubmit={handleBookFormSubmit}>
+              <span className="book-user-label">@{activeUsername}</span>
+              <label htmlFor="book-pages-input" className="book-user-field">
+                <span>Pages:</span>
+                <input
+                  id="book-pages-input"
+                  type="number"
+                  min={1}
+                  max={50}
+                  className="book-pages-input"
+                  value={pageCountInput}
+                  onChange={(e) => setPageCountInput(e.target.value)}
+                  disabled={isSyncing}
+                />
+              </label>
               <button
                 type="button"
                 className="book-user-btn"
                 disabled={isSyncing}
                 onClick={() => audioInputRef.current?.click()}
               >
-                🎵 {audioTrack ? "Replace Audio" : "Upload Audio"}
+                🎵 {pendingAudioFile ? pendingAudioFile.name.slice(0, 14) : audioTrack ? "Change Audio" : "Audio File"}
+              </button>
+              <button
+                type="submit"
+                className="book-user-btn primary"
+                disabled={isSyncing}
+              >
+                {isSyncing ? "Saving..." : "Save Book"}
               </button>
               {audioTrack && (
                 <button
@@ -565,15 +612,23 @@ export default function MemoriesScene({
                   disabled={isSyncing}
                   onClick={handleRemoveAudio}
                 >
-                  ✕ Remove Audio
+                  ✕ Audio
                 </button>
               )}
-              {statusMessage && (
+              {(isSyncing || statusMessage) && (
                 <span className="book-upload-status" role="status">
-                  {statusMessage}
+                  {isSyncing && <span className="api-spinner" aria-hidden="true" />}
+                  <span>{statusMessage || "Loading..."}</span>
                 </span>
               )}
-            </div>
+            </form>
+          ) : (
+            isSyncing && (
+              <div className="api-loader-pill" role="status">
+                <span className="api-spinner" aria-hidden="true" />
+                <span>Loading memories...</span>
+              </div>
+            )
           )}
 
           <div

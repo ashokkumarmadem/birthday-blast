@@ -141,7 +141,12 @@ export default function UsersManageScreen({
         )}
 
         {loading ? (
-          <p className="manage-empty">Loading user folders...</p>
+          <div className="manage-empty">
+            <span className="btn-loader-wrap">
+              <span className="api-spinner" aria-hidden="true" />
+              <span>Loading user folders...</span>
+            </span>
+          </div>
         ) : records.length === 0 ? (
           <p className="manage-empty">No users found yet. Create a user pair to get started.</p>
         ) : (

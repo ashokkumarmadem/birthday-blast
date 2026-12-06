@@ -92,7 +92,13 @@ function tick() {
       ctx.moveTo(0, s);
       ctx.bezierCurveTo(-s * 1.6, -s * 0.2, -s * 0.8, -s * 1.3, 0, -s * 0.4);
       ctx.bezierCurveTo(s * 0.8, -s * 1.3, s * 1.6, -s * 0.2, 0, s);
-      ctx.fill();
+      ctx.closePath();
+      if (p.img && p.img.complete && p.img.naturalWidth > 0) {
+        ctx.clip();
+        ctx.drawImage(p.img, -s * 1.6, -s * 1.3, s * 3.2, s * 2.6);
+      } else {
+        ctx.fill();
+      }
       ctx.restore();
     } else {
       ctx.save();
@@ -229,12 +235,14 @@ export function smoke(x, y) {
   }
 }
 
-export function heartBurst(x, y) {
+export function heartBurst(x, y, heartImg = null) {
+  const hasImg = Boolean(heartImg && heartImg.complete && heartImg.naturalWidth > 0);
   for (let i = 0; i < 50; i++) {
     const a = Math.random() * Math.PI * 2;
     const v = 2.2 + Math.random() * 8.5;
     add({
       heart: true,
+      img: hasImg ? heartImg : null,
       x,
       y,
       vx: Math.cos(a) * v,
@@ -243,7 +251,7 @@ export function heartBurst(x, y) {
       drag: 0.98,
       life: 95 + Math.random() * 75,
       fade: 45,
-      s: 5 + Math.random() * 8,
+      s: (hasImg ? 9 : 5) + Math.random() * (hasImg ? 9 : 8),
       c: pick(["#c8155b", "#f2542d", "#ff70a6", "#fff4e6", "#ffc22e"]),
       rot: Math.random() * 6,
       spin: 0.08,

@@ -1,6 +1,6 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import {
-  SCENE_NAMES,
+  getActiveScenes,
   SCENE_TONES,
   DEFAULT_BIRTHDAY,
   loadBirthdayData,
@@ -8,6 +8,7 @@ import {
 } from "./config/birthdayData";
 import {
   checkUserExists,
+  fetchUserPersonalize,
   normalizeUsername,
   isValidUsername,
 } from "./utils/bookApi";
@@ -27,7 +28,9 @@ import MemoriesScene from "./components/scenes/MemoriesScene";
 import ScratchScene from "./components/scenes/ScratchScene";
 import ArrowScene from "./components/scenes/ArrowScene";
 import LetterScene from "./components/scenes/LetterScene";
+import GalleryScene from "./components/scenes/GalleryScene";
 import FinaleScene from "./components/scenes/FinaleScene";
+import SpecialNoteScene from "./components/scenes/SpecialNoteScene";
 
 const CREATE_USER_ROUTE = "/admin/create-user";
 const MANAGE_USERS_ROUTE = "/admin/users";
@@ -48,6 +51,16 @@ function getQueryParam(key) {
   return new URLSearchParams(window.location.search).get(key) || "";
 }
 
+function buildUserBirthdayData(user, remotePersonalize) {
+  const p = remotePersonalize || user?.personalize || {};
+  return {
+    ...DEFAULT_BIRTHDAY,
+    ...p,
+    username: user?.bookKey || user?.username || DEFAULT_BIRTHDAY.username,
+    name: p.name || user?.name || DEFAULT_BIRTHDAY.name,
+  };
+}
+
 function HomeExperience({
   birthdayData,
   setBirthdayData,
@@ -58,9 +71,14 @@ function HomeExperience({
   const bookFolderUser =
     verifiedUser?.bookKey || birthdayData.username || DEFAULT_BIRTHDAY.username;
 
+  const activeScenes = useMemo(
+    () => getActiveScenes(birthdayData),
+    [birthdayData.showGallery, birthdayData.showSpecialNote]
+  );
+
   const getInitialIndex = () => {
     const hash = window.location.hash.slice(1);
-    const idx = SCENE_NAMES.indexOf(hash);
+    const idx = activeScenes.indexOf(hash);
     return idx >= 0 ? idx : 0;
   };
 
@@ -69,6 +87,13 @@ function HomeExperience({
   const [cakeTone, setCakeTone] = useState("dark");
   const [soundOn, setSoundOn] = useState(isSoundOn);
   const [resetKey, setResetKey] = useState(0);
+  const [mediaRefreshKey, setMediaRefreshKey] = useState(0);
+
+  useEffect(() => {
+    if (currentIndex >= activeScenes.length) {
+      setCurrentIndex(Math.max(0, activeScenes.length - 1));
+    }
+  }, [activeScenes.length, currentIndex]);
 
   const sceneRefs = useRef([]);
   const settleRef = useRef(null);
@@ -92,7 +117,7 @@ function HomeExperience({
     };
   }, []);
 
-  const currentSceneName = SCENE_NAMES[currentIndex];
+  const currentSceneName = activeScenes[currentIndex] || "intro";
   const currentTone =
     currentSceneName === "cake" ? cakeTone : SCENE_TONES[currentSceneName];
 
@@ -101,7 +126,7 @@ function HomeExperience({
       if (
         targetIndex === currentIndex ||
         targetIndex < 0 ||
-        targetIndex >= SCENE_NAMES.length
+        targetIndex >= activeScenes.length
       ) {
         return;
       }
@@ -121,7 +146,7 @@ function HomeExperience({
         if (title) title.focus({ preventScroll: true });
       }
 
-      const nextSceneName = SCENE_NAMES[targetIndex];
+      const nextSceneName = activeScenes[targetIndex];
       if (window.location.hash.slice(1) !== nextSceneName) {
         window.location.hash = nextSceneName;
       }
@@ -177,7 +202,7 @@ function HomeExperience({
         if (settleRef.current === finishTransition) finishTransition();
       };
     },
-    [currentIndex]
+    [currentIndex, activeScenes]
   );
 
   const restart = () => {
@@ -188,7 +213,7 @@ function HomeExperience({
   };
 
   const handleNext = (e) => {
-    if (currentIndex === SCENE_NAMES.length - 1) {
+    if (currentIndex === activeScenes.length - 1) {
       restart();
       return;
     }
@@ -210,7 +235,7 @@ function HomeExperience({
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (
-        SCENE_NAMES[currentIndex] === "memories" ||
+        activeScenes[currentIndex] === "memories" ||
         document.activeElement?.tagName === "INPUT" ||
         document.activeElement?.tagName === "TEXTAREA"
       ) {
@@ -221,7 +246,7 @@ function HomeExperience({
     };
 
     const handleHashChange = () => {
-      const idx = SCENE_NAMES.indexOf(window.location.hash.slice(1));
+      const idx = activeScenes.indexOf(window.location.hash.slice(1));
       if (idx >= 0 && idx !== currentIndex) {
         go(idx);
       }
@@ -234,7 +259,7 @@ function HomeExperience({
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("hashchange", handleHashChange);
     };
-  }, [currentIndex, go]);
+  }, [currentIndex, go, activeScenes]);
 
   const handlePointerDown = (e) => {
     if (
@@ -269,6 +294,35 @@ function HomeExperience({
     },
     [setBirthdayData]
   );
+
+  // Sync saved personalize data from backend once per bookFolderUser
+  useEffect(() => {
+    if (!isValidUsername(bookFolderUser)) return;
+    let cancelled = false;
+
+    fetchUserPersonalize(bookFolderUser)
+      .then((res) => {
+        if (cancelled) return;
+        const p = res?.personalize;
+        if (!p && !res?.name) return;
+        setBirthdayData((prev) => {
+          const updated = {
+            ...DEFAULT_BIRTHDAY,
+            ...prev,
+            ...(p || {}),
+            username: res.bookKey || bookFolderUser,
+            name: p?.name || res.name || prev.name,
+          };
+          saveBirthdayData(updated);
+          return updated;
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [bookFolderUser, setBirthdayData]);
 
   return (
     <div
@@ -319,6 +373,9 @@ function HomeExperience({
         key={`arrow-${resetKey}`}
         ref={(el) => (sceneRefs.current[5] = el)}
         hidden={currentIndex !== 5}
+        username={bookFolderUser}
+        role={verifiedUser?.role || "user"}
+        soundOn={soundOn}
         onComplete={() => markComplete("arrow")}
       />
       <LetterScene
@@ -329,15 +386,51 @@ function HomeExperience({
         customFrom={birthdayData.from}
         onComplete={() => markComplete("letter")}
       />
-      <FinaleScene
-        key={`finale-${resetKey}`}
-        ref={(el) => (sceneRefs.current[7] = el)}
-        hidden={currentIndex !== 7}
-        birthdayData={birthdayData}
-      />
+      {(() => {
+        const galleryIdx = activeScenes.indexOf("gallery");
+        const finaleIdx = activeScenes.indexOf("finale");
+        const specialNoteIdx = activeScenes.indexOf("specialNote");
+        return (
+          <>
+            {galleryIdx >= 0 && (
+              <GalleryScene
+                key={`gallery-${resetKey}`}
+                ref={(el) => (sceneRefs.current[galleryIdx] = el)}
+                hidden={currentIndex !== galleryIdx}
+                username={bookFolderUser}
+                role={verifiedUser?.role || "user"}
+                soundOn={soundOn}
+                birthdayName={birthdayData.name}
+                refreshKey={mediaRefreshKey}
+                onComplete={() => markComplete("gallery")}
+              />
+            )}
+            <FinaleScene
+              key={`finale-${resetKey}`}
+              ref={(el) => (sceneRefs.current[finaleIdx] = el)}
+              hidden={currentIndex !== finaleIdx}
+              birthdayData={birthdayData}
+            />
+            {specialNoteIdx >= 0 && (
+              <SpecialNoteScene
+                key={`special-${resetKey}`}
+                ref={(el) => (sceneRefs.current[specialNoteIdx] = el)}
+                hidden={currentIndex !== specialNoteIdx}
+                username={bookFolderUser}
+                role={verifiedUser?.role || "user"}
+                soundOn={soundOn}
+                birthdayData={birthdayData}
+                refreshKey={mediaRefreshKey}
+                onComplete={() => markComplete("specialNote")}
+              />
+            )}
+          </>
+        );
+      })()}
 
       <Navigation
-        sceneNames={SCENE_NAMES}
+        sceneNames={activeScenes}
+        birthdayData={birthdayData}
         currentIndex={currentIndex}
         currentTone={currentTone}
         doneMap={doneMap}
@@ -356,7 +449,11 @@ function HomeExperience({
       {isAdmin && (
         <CustomizerModal
           birthdayData={birthdayData}
-          onUpdateBirthdayData={setBirthdayData}
+          bookUsername={bookFolderUser}
+          onUpdateBirthdayData={(updated) => {
+            setBirthdayData(updated);
+            setMediaRefreshKey((k) => k + 1);
+          }}
         />
       )}
 
@@ -436,15 +533,9 @@ export default function App() {
           name: res.username,
         };
         setVerifiedUser(user);
-        setBirthdayData((prev) => {
-          const updated = {
-            ...prev,
-            username: user.bookKey || user.username,
-            name: user.name || prev.name,
-          };
-          saveBirthdayData(updated);
-          return updated;
-        });
+        const updated = buildUserBirthdayData(user, user.personalize);
+        saveBirthdayData(updated);
+        setBirthdayData(updated);
       })
       .catch((err) => {
         if (!active) return;
@@ -465,15 +556,9 @@ export default function App() {
     (user) => {
       setVerifiedUser(user);
       setEntryError("");
-      setBirthdayData((prev) => {
-        const updated = {
-          ...prev,
-          username: user.bookKey || user.username,
-          name: user.name || prev.name,
-        };
-        saveBirthdayData(updated);
-        return updated;
-      });
+      const updated = buildUserBirthdayData(user, user.personalize);
+      saveBirthdayData(updated);
+      setBirthdayData(updated);
       navigate("/home", { query: { user: user.username }, hash: "intro" });
     },
     [navigate]

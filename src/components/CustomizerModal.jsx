@@ -1,16 +1,28 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { DEFAULT_BIRTHDAY, generateShareUrl, saveBirthdayData } from "../config/birthdayData";
-import { normalizeUsername } from "../utils/bookApi";
+import {
+  normalizeUsername,
+  saveUserPersonalize,
+  uploadGalleryAudio,
+  uploadSpecialNoteAudio,
+} from "../utils/bookApi";
 import { tapChime, pop } from "../utils/audio";
 import { burst } from "../utils/fx";
 
-export default function CustomizerModal({ birthdayData, onUpdateBirthdayData }) {
+export default function CustomizerModal({
+  birthdayData,
+  bookUsername,
+  onUpdateBirthdayData,
+}) {
   const [isOpen, setIsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
-  const [username, setUsername] = useState(
-    birthdayData.username || DEFAULT_BIRTHDAY.username
-  );
+  const activeFolder =
+    normalizeUsername(bookUsername || birthdayData.username) ||
+    DEFAULT_BIRTHDAY.username;
+
   const [name, setName] = useState(birthdayData.name);
   const [from, setFrom] = useState(birthdayData.from);
   const [age, setAge] = useState(birthdayData.age ?? "");
@@ -23,67 +35,133 @@ export default function CustomizerModal({ birthdayData, onUpdateBirthdayData }) 
     birthdayData.letter ? birthdayData.letter.join("\n\n") : ""
   );
 
+  // Optional Gallery (before Finale) & Special Note (after Finale)
+  const [showGallery, setShowGallery] = useState(Boolean(birthdayData.showGallery));
+  const [galleryAudioFile, setGalleryAudioFile] = useState(null);
+  const [showSpecialNote, setShowSpecialNote] = useState(
+    Boolean(birthdayData.showSpecialNote)
+  );
+  const [specialTitle, setSpecialTitle] = useState(
+    birthdayData.specialNote?.title || DEFAULT_BIRTHDAY.specialNote.title
+  );
+  const [specialMessage, setSpecialMessage] = useState(
+    birthdayData.specialNote?.message || DEFAULT_BIRTHDAY.specialNote.message
+  );
+  const [specialAudioFile, setSpecialAudioFile] = useState(null);
+
+  const syncFromProps = (data) => {
+    setName(data.name);
+    setFrom(data.from);
+    setAge(data.age ?? "");
+    setPrizeTitle(data.prize?.title || "");
+    setPrizeText(data.prize?.text || "");
+    setWishesText(data.wishes ? data.wishes.join(", ") : "");
+    setLetterText(data.letter ? data.letter.join("\n\n") : "");
+    setShowGallery(Boolean(data.showGallery));
+    setShowSpecialNote(Boolean(data.showSpecialNote));
+    setSpecialTitle(
+      data.specialNote?.title || DEFAULT_BIRTHDAY.specialNote.title
+    );
+    setSpecialMessage(
+      data.specialNote?.message || DEFAULT_BIRTHDAY.specialNote.message
+    );
+  };
+
+  useEffect(() => {
+    syncFromProps(birthdayData);
+  }, [birthdayData]);
+
   const handleOpen = () => {
     tapChime();
-    setUsername(birthdayData.username || DEFAULT_BIRTHDAY.username);
-    setName(birthdayData.name);
-    setFrom(birthdayData.from);
-    setAge(birthdayData.age ?? "");
-    setPrizeTitle(birthdayData.prize?.title || "");
-    setPrizeText(birthdayData.prize?.text || "");
-    setWishesText(birthdayData.wishes ? birthdayData.wishes.join(", ") : "");
-    setLetterText(birthdayData.letter ? birthdayData.letter.join("\n\n") : "");
+    setSaveError("");
+    setGalleryAudioFile(null);
+    setSpecialAudioFile(null);
+    syncFromProps(birthdayData);
     setIsOpen(true);
   };
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
-    const cleanUsername =
-      normalizeUsername(username) ||
-      normalizeUsername(name) ||
-      DEFAULT_BIRTHDAY.username;
-    const updated = {
-      ...birthdayData,
-      username: cleanUsername,
+    setSaveError("");
+
+    const wishesList = wishesText
+      .split(",")
+      .map((w) => w.trim())
+      .filter(Boolean);
+    const letterList = letterText
+      .split("\n\n")
+      .map((p) => p.trim())
+      .filter(Boolean);
+
+    const payload = {
       name: name.trim() || DEFAULT_BIRTHDAY.name,
       from: from.trim() || DEFAULT_BIRTHDAY.from,
       age: age === "" ? null : parseInt(age, 10),
-      wishes: wishesText
-        .split(",")
-        .map((w) => w.trim())
-        .filter(Boolean),
+      wishes: wishesList.length > 0 ? wishesList : DEFAULT_BIRTHDAY.wishes,
       prize: {
         title: prizeTitle.trim() || DEFAULT_BIRTHDAY.prize.title,
         text: prizeText.trim() || DEFAULT_BIRTHDAY.prize.text,
       },
-      letter: letterText
-        .split("\n\n")
-        .map((p) => p.trim())
-        .filter(Boolean),
+      letter: letterList.length > 0 ? letterList : DEFAULT_BIRTHDAY.letter,
+      showGallery,
+      showSpecialNote,
+      specialNote: {
+        title: specialTitle.trim() || DEFAULT_BIRTHDAY.specialNote.title,
+        message: specialMessage.trim() || DEFAULT_BIRTHDAY.specialNote.message,
+      },
     };
 
-    if (updated.wishes.length === 0) {
-      updated.wishes = DEFAULT_BIRTHDAY.wishes;
-    }
-    if (updated.letter.length === 0) {
-      updated.letter = DEFAULT_BIRTHDAY.letter;
-    }
+    setIsSaving(true);
+    try {
+      const res = await saveUserPersonalize(activeFolder, payload);
 
-    saveBirthdayData(updated);
-    onUpdateBirthdayData(updated);
-    pop();
-    burst(window.innerWidth / 2, window.innerHeight / 2, 50, 9);
-    setIsOpen(false);
+      if (showGallery && galleryAudioFile) {
+        await uploadGalleryAudio(activeFolder, galleryAudioFile, galleryAudioFile.name);
+      }
+      if (showSpecialNote && specialAudioFile) {
+        await uploadSpecialNoteAudio(
+          activeFolder,
+          specialAudioFile,
+          specialAudioFile.name
+        );
+      }
+
+      const saved = res?.personalize || payload;
+      const updated = {
+        ...birthdayData,
+        username: activeFolder,
+        name: saved.name || payload.name,
+        from: saved.from || payload.from,
+        age: saved.age !== undefined ? saved.age : payload.age,
+        wishes: saved.wishes || payload.wishes,
+        prize: saved.prize || payload.prize,
+        letter: saved.letter || payload.letter,
+        showGallery:
+          saved.showGallery !== undefined ? saved.showGallery : payload.showGallery,
+        showSpecialNote:
+          saved.showSpecialNote !== undefined
+            ? saved.showSpecialNote
+            : payload.showSpecialNote,
+        specialNote: saved.specialNote || payload.specialNote,
+      };
+      saveBirthdayData(updated);
+      onUpdateBirthdayData(updated);
+      setGalleryAudioFile(null);
+      setSpecialAudioFile(null);
+      pop();
+      burst(window.innerWidth / 2, window.innerHeight / 2, 50, 9);
+      setIsOpen(false);
+    } catch (err) {
+      setSaveError(err?.message || "Failed to save personalization to server.");
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleCopyLink = () => {
     tapChime();
-    const cleanUsername =
-      normalizeUsername(username) ||
-      normalizeUsername(name) ||
-      DEFAULT_BIRTHDAY.username;
     const currentData = {
-      username: cleanUsername,
+      username: activeFolder,
       name,
       from,
       age: age === "" ? null : parseInt(age, 10),
@@ -97,14 +175,9 @@ export default function CustomizerModal({ birthdayData, onUpdateBirthdayData }) 
   };
 
   const handleReset = () => {
-    setUsername(DEFAULT_BIRTHDAY.username);
-    setName(DEFAULT_BIRTHDAY.name);
-    setFrom(DEFAULT_BIRTHDAY.from);
-    setAge(DEFAULT_BIRTHDAY.age);
-    setPrizeTitle(DEFAULT_BIRTHDAY.prize.title);
-    setPrizeText(DEFAULT_BIRTHDAY.prize.text);
-    setWishesText(DEFAULT_BIRTHDAY.wishes.join(", "));
-    setLetterText(DEFAULT_BIRTHDAY.letter.join("\n\n"));
+    syncFromProps(DEFAULT_BIRTHDAY);
+    setGalleryAudioFile(null);
+    setSpecialAudioFile(null);
     tapChime();
   };
 
@@ -141,6 +214,16 @@ export default function CustomizerModal({ birthdayData, onUpdateBirthdayData }) 
             </div>
 
             <form onSubmit={handleSave} className="customizer-form">
+              <div className="form-group">
+                <label>Saving to Book Folder</label>
+                <input
+                  type="text"
+                  value={`@${activeFolder}`}
+                  readOnly
+                  aria-readonly="true"
+                />
+              </div>
+
               <div className="form-row two-cols">
                 <div className="form-group">
                   <label htmlFor="c-name">Birthday Person's Name</label>
@@ -151,6 +234,7 @@ export default function CustomizerModal({ birthdayData, onUpdateBirthdayData }) 
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g. Maya"
                     required
+                    disabled={isSaving}
                   />
                 </div>
                 <div className="form-group">
@@ -163,21 +247,9 @@ export default function CustomizerModal({ birthdayData, onUpdateBirthdayData }) 
                     value={age}
                     onChange={(e) => setAge(e.target.value)}
                     placeholder="e.g. 25"
+                    disabled={isSaving}
                   />
                 </div>
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="c-username">
-                  Book Username (Image Storage Folder)
-                </label>
-                <input
-                  id="c-username"
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="e.g. ashok (lowercase, letters/numbers/-/_)"
-                />
               </div>
 
               <div className="form-group">
@@ -189,6 +261,7 @@ export default function CustomizerModal({ birthdayData, onUpdateBirthdayData }) 
                   onChange={(e) => setFrom(e.target.value)}
                   placeholder="e.g. your bestie"
                   required
+                  disabled={isSaving}
                 />
               </div>
 
@@ -202,6 +275,7 @@ export default function CustomizerModal({ birthdayData, onUpdateBirthdayData }) 
                   value={wishesText}
                   onChange={(e) => setWishesText(e.target.value)}
                   placeholder="Joy, Big laughs, Adventure, More cake"
+                  disabled={isSaving}
                 />
               </div>
 
@@ -213,6 +287,7 @@ export default function CustomizerModal({ birthdayData, onUpdateBirthdayData }) 
                   value={prizeTitle}
                   onChange={(e) => setPrizeTitle(e.target.value)}
                   placeholder="One whole day of your favourite everything"
+                  disabled={isSaving}
                 />
               </div>
 
@@ -224,6 +299,7 @@ export default function CustomizerModal({ birthdayData, onUpdateBirthdayData }) 
                   value={prizeText}
                   onChange={(e) => setPrizeText(e.target.value)}
                   placeholder="Food, films and plans all chosen by you."
+                  disabled={isSaving}
                 />
               </div>
 
@@ -237,14 +313,111 @@ export default function CustomizerModal({ birthdayData, onUpdateBirthdayData }) 
                   value={letterText}
                   onChange={(e) => setLetterText(e.target.value)}
                   placeholder="Paragraph 1...&#10;&#10;Paragraph 2..."
+                  disabled={isSaving}
                 />
               </div>
+
+              {/* Optional Gallery Section Checkbox */}
+              <div className="customizer-check-card">
+                <label className="customizer-checkbox-row" htmlFor="c-show-gallery">
+                  <input
+                    id="c-show-gallery"
+                    type="checkbox"
+                    checked={showGallery}
+                    onChange={(e) => setShowGallery(e.target.checked)}
+                    disabled={isSaving}
+                  />
+                  <span>Show Photo Gallery before Finale (with music)</span>
+                </label>
+                {showGallery && (
+                  <div className="customizer-subfields">
+                    <div className="form-group">
+                      <label htmlFor="c-gallery-audio">
+                        Gallery Music File (optional — also editable on Gallery page)
+                      </label>
+                      <input
+                        id="c-gallery-audio"
+                        type="file"
+                        accept="audio/*"
+                        disabled={isSaving}
+                        onChange={(e) =>
+                          setGalleryAudioFile(e.target.files?.[0] || null)
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Optional Special Note Section Checkbox */}
+              <div className="customizer-check-card">
+                <label
+                  className="customizer-checkbox-row"
+                  htmlFor="c-show-special-note"
+                >
+                  <input
+                    id="c-show-special-note"
+                    type="checkbox"
+                    checked={showSpecialNote}
+                    onChange={(e) => setShowSpecialNote(e.target.checked)}
+                    disabled={isSaving}
+                  />
+                  <span>Show Special Note at the very end (with audio)</span>
+                </label>
+                {showSpecialNote && (
+                  <div className="customizer-subfields">
+                    <div className="form-group">
+                      <label htmlFor="c-special-title">Special Note Title</label>
+                      <input
+                        id="c-special-title"
+                        type="text"
+                        value={specialTitle}
+                        onChange={(e) => setSpecialTitle(e.target.value)}
+                        placeholder="A Special Note For You"
+                        disabled={isSaving}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label htmlFor="c-special-message">Special Note Message</label>
+                      <textarea
+                        id="c-special-message"
+                        rows={3}
+                        value={specialMessage}
+                        onChange={(e) => setSpecialMessage(e.target.value)}
+                        placeholder="Write a heartfelt closing note..."
+                        disabled={isSaving}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label htmlFor="c-special-audio">
+                        Special Note Audio File
+                      </label>
+                      <input
+                        id="c-special-audio"
+                        type="file"
+                        accept="audio/*"
+                        disabled={isSaving}
+                        onChange={(e) =>
+                          setSpecialAudioFile(e.target.files?.[0] || null)
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {saveError && (
+                <div className="auth-alert auth-alert-error" role="alert">
+                  <span>{saveError}</span>
+                </div>
+              )}
 
               <div className="customizer-actions">
                 <button
                   type="button"
                   className="btn-secondary"
                   onClick={handleCopyLink}
+                  disabled={isSaving}
                 >
                   {copied ? "✓ Link Copied!" : "🔗 Share Link"}
                 </button>
@@ -252,11 +425,19 @@ export default function CustomizerModal({ birthdayData, onUpdateBirthdayData }) 
                   type="button"
                   className="btn-secondary"
                   onClick={handleReset}
+                  disabled={isSaving}
                 >
                   Reset Defaults
                 </button>
-                <button type="submit" className="btn-primary">
-                  Save & Apply
+                <button type="submit" className="btn-primary" disabled={isSaving}>
+                  {isSaving ? (
+                    <span className="btn-loader-wrap">
+                      <span className="api-spinner" aria-hidden="true" />
+                      <span>Saving...</span>
+                    </span>
+                  ) : (
+                    "Save & Apply"
+                  )}
                 </button>
               </div>
             </form>

@@ -424,6 +424,7 @@ export async function checkUser(rawUsername) {
       adminUsername: metadata?.adminUsername || "",
       normalUsername: metadata?.normalUsername || bookKey,
       name: metadata?.name || metadata?.normalUsername || bookKey,
+      personalize: metadata?.personalize || null,
       createdAt: metadata?.createdAt || null,
       imageCount,
       audioCount,
@@ -625,6 +626,7 @@ export async function listUserImages(rawUsername, baseUrl = "") {
       bookKey,
       folder: prefix,
       storage: mode,
+      pageCount: metadata.bookPageCount ?? null,
       images,
     };
   }
@@ -659,6 +661,7 @@ export async function listUserImages(rawUsername, baseUrl = "") {
     bookKey,
     folder: `uploads/${bookKey}/`,
     storage: mode,
+    pageCount: metadata.bookPageCount ?? null,
     images,
   };
 }
@@ -1014,4 +1017,945 @@ export async function deleteUserAudio({ rawUsername, indexInput = 0 }) {
   await writeBookMetadata(mode, bookKey, { ...metadata, audioMeta });
 
   return { username: ctx.inputUsername, bookKey, deletedIndex: index, deletedCount: matches.length };
+}
+
+// ---------------------------------------------------------------------------
+// Personalize Form Data (stored inside book metadata.json)
+// ---------------------------------------------------------------------------
+
+function normalizePersonalizePayload(data = {}) {
+  const clean = {};
+
+  if (typeof data.name === "string") {
+    const trimmed = data.name.trim().slice(0, 80);
+    if (trimmed) clean.name = trimmed;
+  }
+
+  if (data.age === null || data.age === "") {
+    clean.age = null;
+  } else if (data.age !== undefined) {
+    const parsed = Number.parseInt(data.age, 10);
+    clean.age = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+
+  if (typeof data.from === "string") {
+    const trimmed = data.from.trim().slice(0, 80);
+    if (trimmed) clean.from = trimmed;
+  }
+
+  if (Array.isArray(data.wishes)) {
+    const list = data.wishes
+      .map((w) => String(w || "").trim().slice(0, 60))
+      .filter(Boolean)
+      .slice(0, 20);
+    if (list.length > 0) clean.wishes = list;
+  }
+
+  if (data.prize && typeof data.prize === "object") {
+    clean.prize = {
+      title: String(data.prize.title || "").trim().slice(0, 140),
+      text: String(data.prize.text || "").trim().slice(0, 300),
+    };
+  }
+
+  if (Array.isArray(data.letter)) {
+    const paragraphs = data.letter
+      .map((p) => String(p || "").trim().slice(0, 1000))
+      .filter(Boolean)
+      .slice(0, 20);
+    if (paragraphs.length > 0) clean.letter = paragraphs;
+  }
+
+  if (typeof data.showGallery === "boolean") {
+    clean.showGallery = data.showGallery;
+  }
+
+  if (typeof data.showSpecialNote === "boolean") {
+    clean.showSpecialNote = data.showSpecialNote;
+  }
+
+  if (data.specialNote && typeof data.specialNote === "object") {
+    clean.specialNote = {
+      title: String(data.specialNote.title || "").trim().slice(0, 140),
+      message: String(data.specialNote.message || "").trim().slice(0, 2000),
+    };
+  }
+
+  return clean;
+}
+
+export async function getUserPersonalize(rawUsername) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+  const metadata = ctx.metadata || (await readBookMetadata(mode, bookKey));
+
+  return {
+    username: ctx.inputUsername,
+    bookKey,
+    storage: mode,
+    name: metadata?.name || metadata?.normalUsername || bookKey,
+    personalize: metadata?.personalize || null,
+  };
+}
+
+export async function saveUserPersonalize({ rawUsername, data }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+  const metadata = ctx.metadata || (await readBookMetadata(mode, bookKey));
+  const clean = normalizePersonalizePayload(data);
+
+  const mergedPersonalize = {
+    ...(metadata?.personalize || {}),
+    ...clean,
+  };
+
+  const nextName = clean.name || metadata?.name || metadata?.normalUsername || bookKey;
+
+  await writeBookMetadata(mode, bookKey, {
+    ...(metadata || {}),
+    bookKey,
+    name: nextName,
+    personalize: mergedPersonalize,
+  });
+
+  return {
+    username: ctx.inputUsername,
+    bookKey,
+    storage: mode,
+    name: nextName,
+    personalize: mergedPersonalize,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Book Settings (pageCount) & Arrow Heart Hit Media (image + audio)
+// ---------------------------------------------------------------------------
+
+export async function saveBookSettings({ rawUsername, pageCount }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+  const metadata = ctx.metadata || (await readBookMetadata(mode, bookKey));
+
+  const parsed = Number.parseInt(pageCount, 10);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+    throw new HttpError(400, "Page count must be between 1 and 50.");
+  }
+
+  await writeBookMetadata(mode, bookKey, {
+    ...(metadata || {}),
+    bookKey,
+    bookPageCount: parsed,
+  });
+
+  return {
+    username: ctx.inputUsername,
+    bookKey,
+    pageCount: parsed,
+  };
+}
+
+function resolveMediaUrl(mode, bookKey, filename, storedUrl, baseUrl = "") {
+  if (!filename && !storedUrl) return null;
+  if (mode === "vercel-blob") return storedUrl || null;
+  const rel = `/uploads/${bookKey}/${encodeURIComponent(filename)}`;
+  return baseUrl ? `${baseUrl}${rel}` : rel;
+}
+
+export async function getArrowMedia(rawUsername, baseUrl = "") {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+
+  let blobs = null;
+  if (mode === "vercel-blob") {
+    blobs = await listAllBlobsWithPrefix(getUserBlobPrefix(bookKey));
+  }
+  const metadata = await readBookMetadata(mode, bookKey, blobs);
+  const arrow = metadata?.arrowMedia || {};
+
+  let imageUrl = null;
+  let audioUrl = null;
+  if (mode === "vercel-blob" && blobs) {
+    const prefix = getUserBlobPrefix(bookKey);
+    const imgBlob = blobs.find((b) => b.pathname.slice(prefix.length).startsWith("arrow-img__"));
+    const audBlob = blobs.find((b) => b.pathname.slice(prefix.length).startsWith("arrow-aud__"));
+    imageUrl = imgBlob ? imgBlob.url : arrow.imageUrl || null;
+    audioUrl = audBlob ? audBlob.url : arrow.audioUrl || null;
+  } else {
+    const files = await fs.readdir(getUserLocalDir(bookKey), { withFileTypes: true }).catch(() => []);
+    const imgFile = files.find((f) => f.isFile() && f.name.startsWith("arrow-img__"));
+    const audFile = files.find((f) => f.isFile() && f.name.startsWith("arrow-aud__"));
+    imageUrl = imgFile ? resolveMediaUrl(mode, bookKey, imgFile.name, null, baseUrl) : null;
+    audioUrl = audFile ? resolveMediaUrl(mode, bookKey, audFile.name, null, baseUrl) : null;
+  }
+
+  return {
+    username: ctx.inputUsername,
+    bookKey,
+    storage: mode,
+    imageUrl,
+    audioUrl,
+    audioTitle: arrow.audioTitle || null,
+  };
+}
+
+export async function saveArrowImage({ rawUsername, file, baseUrl = "" }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+  const ext = validateImageFile(file);
+
+  const safeName = sanitizeBaseName(file.originalname, "heart");
+  const filename = `arrow-img__${Date.now()}__${safeName}.${ext}`;
+
+  if (mode === "vercel-blob") {
+    const prefix = getUserBlobPrefix(bookKey);
+    const existingBlobs = await listAllBlobsWithPrefix(prefix);
+    const prev = existingBlobs.filter((b) =>
+      b.pathname.slice(prefix.length).startsWith("arrow-img__")
+    );
+    const uploaded = await put(`${prefix}${filename}`, file.buffer, {
+      access: "public",
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      contentType: file.mimetype,
+    });
+    if (prev.length > 0) {
+      await del(prev.map((b) => b.url));
+    }
+    const metadata = await readBookMetadata(mode, bookKey, existingBlobs);
+    await writeBookMetadata(mode, bookKey, {
+      ...(metadata || {}),
+      bookKey,
+      arrowMedia: {
+        ...(metadata?.arrowMedia || {}),
+        imageFilename: filename,
+        imageUrl: uploaded.url,
+      },
+    });
+    return { username: ctx.inputUsername, bookKey, imageUrl: uploaded.url };
+  }
+
+  const userDir = getUserLocalDir(bookKey);
+  await fs.mkdir(userDir, { recursive: true });
+  const files = await fs.readdir(userDir, { withFileTypes: true }).catch(() => []);
+  for (const f of files) {
+    if (f.isFile() && f.name.startsWith("arrow-img__")) {
+      await fs.unlink(path.join(userDir, f.name)).catch(() => {});
+    }
+  }
+  await fs.writeFile(path.join(userDir, filename), file.buffer);
+  const imageUrl = resolveMediaUrl(mode, bookKey, filename, null, baseUrl);
+  const metadata = await readBookMetadata(mode, bookKey);
+  await writeBookMetadata(mode, bookKey, {
+    ...(metadata || {}),
+    bookKey,
+    arrowMedia: {
+      ...(metadata?.arrowMedia || {}),
+      imageFilename: filename,
+      imageUrl: `/uploads/${bookKey}/${encodeURIComponent(filename)}`,
+    },
+  });
+  return { username: ctx.inputUsername, bookKey, imageUrl };
+}
+
+export async function deleteArrowImage(rawUsername) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+
+  if (mode === "vercel-blob") {
+    const prefix = getUserBlobPrefix(bookKey);
+    const blobs = await listAllBlobsWithPrefix(prefix);
+    const prev = blobs.filter((b) => b.pathname.slice(prefix.length).startsWith("arrow-img__"));
+    if (prev.length > 0) await del(prev.map((b) => b.url));
+  } else {
+    const userDir = getUserLocalDir(bookKey);
+    const files = await fs.readdir(userDir, { withFileTypes: true }).catch(() => []);
+    for (const f of files) {
+      if (f.isFile() && f.name.startsWith("arrow-img__")) {
+        await fs.unlink(path.join(userDir, f.name)).catch(() => {});
+      }
+    }
+  }
+
+  const metadata = await readBookMetadata(mode, bookKey);
+  const arrowMedia = { ...(metadata?.arrowMedia || {}) };
+  delete arrowMedia.imageFilename;
+  delete arrowMedia.imageUrl;
+  await writeBookMetadata(mode, bookKey, { ...(metadata || {}), bookKey, arrowMedia });
+  return { username: ctx.inputUsername, bookKey, deleted: true };
+}
+
+// ---------------------------------------------------------------------------
+// "You Are My Little Hearts" Screen Media (multiple heart images + song)
+// ---------------------------------------------------------------------------
+
+function parseHeartImageFilename(filename) {
+  const match = /^hearts-img__(\d+)__(\d+)__(.+)$/.exec(filename);
+  if (!match) return null;
+  return {
+    index: Number.parseInt(match[1], 10),
+    timestamp: Number.parseInt(match[2], 10),
+    displayName: match[3],
+  };
+}
+
+export async function getHeartsMedia(rawUsername, baseUrl = "") {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+
+  let blobs = null;
+  if (mode === "vercel-blob") {
+    blobs = await listAllBlobsWithPrefix(getUserBlobPrefix(bookKey));
+  }
+  const metadata = await readBookMetadata(mode, bookKey, blobs);
+  const heartsMeta = metadata?.heartsMedia || {};
+  const captions = heartsMeta.captions || {};
+
+  let images = [];
+  let audioUrl = null;
+
+  if (mode === "vercel-blob" && blobs) {
+    const prefix = getUserBlobPrefix(bookKey);
+    images = blobs
+      .map((b) => {
+        const filename = b.pathname.slice(prefix.length);
+        const parsed = parseHeartImageFilename(filename);
+        if (!parsed) return null;
+        return {
+          index: parsed.index,
+          filename,
+          url: b.url,
+          caption: captions[String(parsed.index)] || "",
+          uploadedAt: b.uploadedAt,
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.index - b.index || a.filename.localeCompare(b.filename));
+
+    const audBlob = blobs.find((b) => b.pathname.slice(prefix.length).startsWith("hearts-aud__"));
+    audioUrl = audBlob ? audBlob.url : heartsMeta.audioUrl || null;
+  } else {
+    const files = await fs.readdir(getUserLocalDir(bookKey), { withFileTypes: true }).catch(() => []);
+    for (const f of files) {
+      if (!f.isFile()) continue;
+      const parsed = parseHeartImageFilename(f.name);
+      if (parsed) {
+        images.push({
+          index: parsed.index,
+          filename: f.name,
+          url: resolveMediaUrl(mode, bookKey, f.name, null, baseUrl),
+          caption: captions[String(parsed.index)] || "",
+        });
+      }
+    }
+    images.sort((a, b) => a.index - b.index || a.filename.localeCompare(b.filename));
+
+    const audFile = files.find((f) => f.isFile() && f.name.startsWith("hearts-aud__"));
+    audioUrl = audFile ? resolveMediaUrl(mode, bookKey, audFile.name, null, baseUrl) : null;
+  }
+
+  return {
+    username: ctx.inputUsername,
+    bookKey,
+    storage: mode,
+    images,
+    audioUrl,
+    audioTitle: heartsMeta.audioTitle || null,
+  };
+}
+
+export async function saveHeartsImage({ rawUsername, file, indexInput, captionInput, baseUrl = "" }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+  const ext = validateImageFile(file);
+
+  const existing = await getHeartsMedia(bookKey, baseUrl);
+  let targetIndex;
+  if (indexInput !== undefined && indexInput !== null && indexInput !== "") {
+    const parsedIdx = Number.parseInt(indexInput, 10);
+    if (!Number.isInteger(parsedIdx) || parsedIdx < 0 || parsedIdx > 30) {
+      throw new HttpError(400, "Invalid heart image index.");
+    }
+    targetIndex = parsedIdx;
+  } else {
+    const maxIdx = existing.images.reduce((m, img) => Math.max(m, img.index), -1);
+    targetIndex = maxIdx + 1;
+  }
+
+  const safeName = sanitizeBaseName(file.originalname, "little-heart");
+  const filename = `hearts-img__${targetIndex}__${Date.now()}__${safeName}.${ext}`;
+  const prevMatches = existing.images.filter((img) => img.index === targetIndex);
+
+  if (mode === "vercel-blob") {
+    const prefix = getUserBlobPrefix(bookKey);
+    const uploaded = await put(`${prefix}${filename}`, file.buffer, {
+      access: "public",
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      contentType: file.mimetype,
+    });
+    if (prevMatches.length > 0) {
+      await del(prevMatches.map((m) => m.url));
+    }
+    const blobs = await listAllBlobsWithPrefix(prefix);
+    const metadata = await readBookMetadata(mode, bookKey, blobs);
+    const heartsMeta = metadata?.heartsMedia || {};
+    const captions = { ...(heartsMeta.captions || {}) };
+    if (typeof captionInput === "string") {
+      captions[String(targetIndex)] = captionInput.trim().slice(0, 120);
+    }
+    await writeBookMetadata(mode, bookKey, {
+      ...(metadata || {}),
+      bookKey,
+      heartsMedia: { ...heartsMeta, captions },
+    });
+    return {
+      username: ctx.inputUsername,
+      bookKey,
+      image: {
+        index: targetIndex,
+        filename,
+        url: uploaded.url,
+        caption: captions[String(targetIndex)] || "",
+      },
+    };
+  }
+
+  const userDir = getUserLocalDir(bookKey);
+  await fs.mkdir(userDir, { recursive: true });
+  for (const prev of prevMatches) {
+    await fs.unlink(path.join(userDir, prev.filename)).catch(() => {});
+  }
+  await fs.writeFile(path.join(userDir, filename), file.buffer);
+  const url = resolveMediaUrl(mode, bookKey, filename, null, baseUrl);
+
+  const metadata = await readBookMetadata(mode, bookKey);
+  const heartsMeta = metadata?.heartsMedia || {};
+  const captions = { ...(heartsMeta.captions || {}) };
+  if (typeof captionInput === "string") {
+    captions[String(targetIndex)] = captionInput.trim().slice(0, 120);
+  }
+  await writeBookMetadata(mode, bookKey, {
+    ...(metadata || {}),
+    bookKey,
+    heartsMedia: { ...heartsMeta, captions },
+  });
+
+  return {
+    username: ctx.inputUsername,
+    bookKey,
+    image: {
+      index: targetIndex,
+      filename,
+      url,
+      caption: captions[String(targetIndex)] || "",
+    },
+  };
+}
+
+export async function deleteHeartsImage({ rawUsername, indexInput }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+  const index = Number.parseInt(indexInput, 10);
+  if (!Number.isInteger(index) || index < 0 || index > 30) {
+    throw new HttpError(400, "Invalid heart image index.");
+  }
+
+  const existing = await getHeartsMedia(bookKey);
+  const matches = existing.images.filter((img) => img.index === index);
+  if (matches.length === 0) {
+    throw new HttpError(404, `No little heart image found at index ${index}.`);
+  }
+
+  if (mode === "vercel-blob") {
+    await del(matches.map((m) => m.url));
+  } else {
+    const userDir = getUserLocalDir(bookKey);
+    for (const m of matches) {
+      await fs.unlink(path.join(userDir, m.filename)).catch(() => {});
+    }
+  }
+
+  const metadata = await readBookMetadata(mode, bookKey);
+  const heartsMeta = metadata?.heartsMedia || {};
+  const captions = { ...(heartsMeta.captions || {}) };
+  delete captions[String(index)];
+  await writeBookMetadata(mode, bookKey, {
+    ...(metadata || {}),
+    bookKey,
+    heartsMedia: { ...heartsMeta, captions },
+  });
+
+  return { username: ctx.inputUsername, bookKey, deletedIndex: index };
+}
+
+export async function saveHeartsAudio({ rawUsername, file, titleInput, baseUrl = "" }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+  const ext = validateAudioFile(file);
+
+  const safeName = sanitizeBaseName(file.originalname, "hearts-song");
+  const filename = `hearts-aud__${Date.now()}__${safeName}.${ext}`;
+  const cleanTitle = String(titleInput || file.originalname || "Little Hearts Song")
+    .trim()
+    .slice(0, 120);
+
+  if (mode === "vercel-blob") {
+    const prefix = getUserBlobPrefix(bookKey);
+    const existingBlobs = await listAllBlobsWithPrefix(prefix);
+    const prev = existingBlobs.filter((b) =>
+      b.pathname.slice(prefix.length).startsWith("hearts-aud__")
+    );
+    const uploaded = await put(`${prefix}${filename}`, file.buffer, {
+      access: "public",
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      contentType: file.mimetype,
+    });
+    if (prev.length > 0) await del(prev.map((b) => b.url));
+    const metadata = await readBookMetadata(mode, bookKey, existingBlobs);
+    await writeBookMetadata(mode, bookKey, {
+      ...(metadata || {}),
+      bookKey,
+      heartsMedia: {
+        ...(metadata?.heartsMedia || {}),
+        audioFilename: filename,
+        audioUrl: uploaded.url,
+        audioTitle: cleanTitle,
+      },
+    });
+    return { username: ctx.inputUsername, bookKey, audioUrl: uploaded.url, audioTitle: cleanTitle };
+  }
+
+  const userDir = getUserLocalDir(bookKey);
+  await fs.mkdir(userDir, { recursive: true });
+  const files = await fs.readdir(userDir, { withFileTypes: true }).catch(() => []);
+  for (const f of files) {
+    if (f.isFile() && f.name.startsWith("hearts-aud__")) {
+      await fs.unlink(path.join(userDir, f.name)).catch(() => {});
+    }
+  }
+  await fs.writeFile(path.join(userDir, filename), file.buffer);
+  const audioUrl = resolveMediaUrl(mode, bookKey, filename, null, baseUrl);
+  const metadata = await readBookMetadata(mode, bookKey);
+  await writeBookMetadata(mode, bookKey, {
+    ...(metadata || {}),
+    bookKey,
+    heartsMedia: {
+      ...(metadata?.heartsMedia || {}),
+      audioFilename: filename,
+      audioUrl: `/uploads/${bookKey}/${encodeURIComponent(filename)}`,
+      audioTitle: cleanTitle,
+    },
+  });
+  return { username: ctx.inputUsername, bookKey, audioUrl, audioTitle: cleanTitle };
+}
+
+export async function deleteHeartsAudio(rawUsername) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+
+  if (mode === "vercel-blob") {
+    const prefix = getUserBlobPrefix(bookKey);
+    const blobs = await listAllBlobsWithPrefix(prefix);
+    const prev = blobs.filter((b) => b.pathname.slice(prefix.length).startsWith("hearts-aud__"));
+    if (prev.length > 0) await del(prev.map((b) => b.url));
+  } else {
+    const userDir = getUserLocalDir(bookKey);
+    const files = await fs.readdir(userDir, { withFileTypes: true }).catch(() => []);
+    for (const f of files) {
+      if (f.isFile() && f.name.startsWith("hearts-aud__")) {
+        await fs.unlink(path.join(userDir, f.name)).catch(() => {});
+      }
+    }
+  }
+
+  const metadata = await readBookMetadata(mode, bookKey);
+  const heartsMedia = { ...(metadata?.heartsMedia || {}) };
+  delete heartsMedia.audioFilename;
+  delete heartsMedia.audioUrl;
+  delete heartsMedia.audioTitle;
+  await writeBookMetadata(mode, bookKey, { ...(metadata || {}), bookKey, heartsMedia });
+  return { username: ctx.inputUsername, bookKey, deleted: true };
+}
+
+// ---------------------------------------------------------------------------
+// Gallery (before Finale) & Special Note (after Finale) Media
+// ---------------------------------------------------------------------------
+
+function parseIndexedSectionFilename(filename, prefix) {
+  const re = new RegExp(`^${prefix}(\\d+)__(\\d+)__(.+)$`);
+  const match = re.exec(filename);
+  if (!match) return null;
+  return {
+    index: Number.parseInt(match[1], 10),
+    timestamp: Number.parseInt(match[2], 10),
+    displayName: match[3],
+  };
+}
+
+async function saveSectionAudio({ rawUsername, file, titleInput, filePrefix, metaKey, defaultTitle, baseUrl = "" }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+  const ext = validateAudioFile(file);
+
+  const safeName = sanitizeBaseName(file.originalname, "audio");
+  const filename = `${filePrefix}${Date.now()}__${safeName}.${ext}`;
+  const cleanTitle = String(titleInput || file.originalname || defaultTitle)
+    .trim()
+    .slice(0, 120);
+
+  if (mode === "vercel-blob") {
+    const prefix = getUserBlobPrefix(bookKey);
+    const existingBlobs = await listAllBlobsWithPrefix(prefix);
+    const prev = existingBlobs.filter((b) =>
+      b.pathname.slice(prefix.length).startsWith(filePrefix)
+    );
+    const uploaded = await put(`${prefix}${filename}`, file.buffer, {
+      access: "public",
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      contentType: file.mimetype,
+    });
+    if (prev.length > 0) await del(prev.map((b) => b.url));
+    const metadata = await readBookMetadata(mode, bookKey, existingBlobs);
+    await writeBookMetadata(mode, bookKey, {
+      ...(metadata || {}),
+      bookKey,
+      [metaKey]: {
+        ...(metadata?.[metaKey] || {}),
+        audioFilename: filename,
+        audioUrl: uploaded.url,
+        audioTitle: cleanTitle,
+      },
+    });
+    return { username: ctx.inputUsername, bookKey, audioUrl: uploaded.url, audioTitle: cleanTitle };
+  }
+
+  const userDir = getUserLocalDir(bookKey);
+  await fs.mkdir(userDir, { recursive: true });
+  const files = await fs.readdir(userDir, { withFileTypes: true }).catch(() => []);
+  for (const f of files) {
+    if (f.isFile() && f.name.startsWith(filePrefix)) {
+      await fs.unlink(path.join(userDir, f.name)).catch(() => {});
+    }
+  }
+  await fs.writeFile(path.join(userDir, filename), file.buffer);
+  const audioUrl = resolveMediaUrl(mode, bookKey, filename, null, baseUrl);
+  const metadata = await readBookMetadata(mode, bookKey);
+  await writeBookMetadata(mode, bookKey, {
+    ...(metadata || {}),
+    bookKey,
+    [metaKey]: {
+      ...(metadata?.[metaKey] || {}),
+      audioFilename: filename,
+      audioUrl: `/uploads/${bookKey}/${encodeURIComponent(filename)}`,
+      audioTitle: cleanTitle,
+    },
+  });
+  return { username: ctx.inputUsername, bookKey, audioUrl, audioTitle: cleanTitle };
+}
+
+async function deleteSectionAudio({ rawUsername, filePrefix, metaKey }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+
+  if (mode === "vercel-blob") {
+    const prefix = getUserBlobPrefix(bookKey);
+    const blobs = await listAllBlobsWithPrefix(prefix);
+    const prev = blobs.filter((b) => b.pathname.slice(prefix.length).startsWith(filePrefix));
+    if (prev.length > 0) await del(prev.map((b) => b.url));
+  } else {
+    const userDir = getUserLocalDir(bookKey);
+    const files = await fs.readdir(userDir, { withFileTypes: true }).catch(() => []);
+    for (const f of files) {
+      if (f.isFile() && f.name.startsWith(filePrefix)) {
+        await fs.unlink(path.join(userDir, f.name)).catch(() => {});
+      }
+    }
+  }
+
+  const metadata = await readBookMetadata(mode, bookKey);
+  const sectionMeta = { ...(metadata?.[metaKey] || {}) };
+  delete sectionMeta.audioFilename;
+  delete sectionMeta.audioUrl;
+  delete sectionMeta.audioTitle;
+  await writeBookMetadata(mode, bookKey, { ...(metadata || {}), bookKey, [metaKey]: sectionMeta });
+  return { username: ctx.inputUsername, bookKey, deleted: true };
+}
+
+export async function getGalleryMedia(rawUsername, baseUrl = "") {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+
+  let blobs = null;
+  if (mode === "vercel-blob") {
+    blobs = await listAllBlobsWithPrefix(getUserBlobPrefix(bookKey));
+  }
+  const metadata = await readBookMetadata(mode, bookKey, blobs);
+  const galleryMeta = metadata?.galleryMedia || {};
+  const captions = galleryMeta.captions || {};
+
+  let images = [];
+  let audioUrl = null;
+
+  if (mode === "vercel-blob" && blobs) {
+    const prefix = getUserBlobPrefix(bookKey);
+    images = blobs
+      .map((b) => {
+        const filename = b.pathname.slice(prefix.length);
+        const parsed = parseIndexedSectionFilename(filename, "gallery-img__");
+        if (!parsed) return null;
+        return {
+          index: parsed.index,
+          filename,
+          url: b.url,
+          caption: captions[String(parsed.index)] || "",
+          uploadedAt: b.uploadedAt,
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.index - b.index || a.filename.localeCompare(b.filename));
+
+    const audBlob = blobs.find((b) => b.pathname.slice(prefix.length).startsWith("gallery-aud__"));
+    audioUrl = audBlob ? audBlob.url : galleryMeta.audioUrl || null;
+  } else {
+    const files = await fs.readdir(getUserLocalDir(bookKey), { withFileTypes: true }).catch(() => []);
+    for (const f of files) {
+      if (!f.isFile()) continue;
+      const parsed = parseIndexedSectionFilename(f.name, "gallery-img__");
+      if (parsed) {
+        images.push({
+          index: parsed.index,
+          filename: f.name,
+          url: resolveMediaUrl(mode, bookKey, f.name, null, baseUrl),
+          caption: captions[String(parsed.index)] || "",
+        });
+      }
+    }
+    images.sort((a, b) => a.index - b.index || a.filename.localeCompare(b.filename));
+
+    const audFile = files.find((f) => f.isFile() && f.name.startsWith("gallery-aud__"));
+    audioUrl = audFile ? resolveMediaUrl(mode, bookKey, audFile.name, null, baseUrl) : null;
+  }
+
+  return {
+    username: ctx.inputUsername,
+    bookKey,
+    storage: mode,
+    images,
+    audioUrl,
+    audioTitle: galleryMeta.audioTitle || null,
+  };
+}
+
+export async function saveGalleryImage({ rawUsername, file, indexInput, captionInput, baseUrl = "" }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+  const ext = validateImageFile(file);
+
+  const existing = await getGalleryMedia(bookKey, baseUrl);
+  let targetIndex;
+  if (indexInput !== undefined && indexInput !== null && indexInput !== "") {
+    const parsedIdx = Number.parseInt(indexInput, 10);
+    if (!Number.isInteger(parsedIdx) || parsedIdx < 0 || parsedIdx > 50) {
+      throw new HttpError(400, "Invalid gallery image index.");
+    }
+    targetIndex = parsedIdx;
+  } else {
+    const maxIdx = existing.images.reduce((m, img) => Math.max(m, img.index), -1);
+    targetIndex = maxIdx + 1;
+  }
+
+  const safeName = sanitizeBaseName(file.originalname, "gallery");
+  const filename = `gallery-img__${targetIndex}__${Date.now()}__${safeName}.${ext}`;
+  const prevMatches = existing.images.filter((img) => img.index === targetIndex);
+
+  if (mode === "vercel-blob") {
+    const prefix = getUserBlobPrefix(bookKey);
+    const uploaded = await put(`${prefix}${filename}`, file.buffer, {
+      access: "public",
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      contentType: file.mimetype,
+    });
+    if (prevMatches.length > 0) await del(prevMatches.map((m) => m.url));
+    const blobs = await listAllBlobsWithPrefix(prefix);
+    const metadata = await readBookMetadata(mode, bookKey, blobs);
+    const galleryMeta = metadata?.galleryMedia || {};
+    const captions = { ...(galleryMeta.captions || {}) };
+    if (typeof captionInput === "string") {
+      captions[String(targetIndex)] = captionInput.trim().slice(0, 140);
+    }
+    await writeBookMetadata(mode, bookKey, {
+      ...(metadata || {}),
+      bookKey,
+      galleryMedia: { ...galleryMeta, captions },
+    });
+    return {
+      username: ctx.inputUsername,
+      bookKey,
+      image: { index: targetIndex, filename, url: uploaded.url, caption: captions[String(targetIndex)] || "" },
+    };
+  }
+
+  const userDir = getUserLocalDir(bookKey);
+  await fs.mkdir(userDir, { recursive: true });
+  for (const prev of prevMatches) {
+    await fs.unlink(path.join(userDir, prev.filename)).catch(() => {});
+  }
+  await fs.writeFile(path.join(userDir, filename), file.buffer);
+  const url = resolveMediaUrl(mode, bookKey, filename, null, baseUrl);
+
+  const metadata = await readBookMetadata(mode, bookKey);
+  const galleryMeta = metadata?.galleryMedia || {};
+  const captions = { ...(galleryMeta.captions || {}) };
+  if (typeof captionInput === "string") {
+    captions[String(targetIndex)] = captionInput.trim().slice(0, 140);
+  }
+  await writeBookMetadata(mode, bookKey, {
+    ...(metadata || {}),
+    bookKey,
+    galleryMedia: { ...galleryMeta, captions },
+  });
+
+  return {
+    username: ctx.inputUsername,
+    bookKey,
+    image: { index: targetIndex, filename, url, caption: captions[String(targetIndex)] || "" },
+  };
+}
+
+export async function deleteGalleryImage({ rawUsername, indexInput }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+  const index = Number.parseInt(indexInput, 10);
+  if (!Number.isInteger(index) || index < 0 || index > 50) {
+    throw new HttpError(400, "Invalid gallery image index.");
+  }
+
+  const existing = await getGalleryMedia(bookKey);
+  const matches = existing.images.filter((img) => img.index === index);
+  if (matches.length === 0) {
+    throw new HttpError(404, `No gallery image found at index ${index}.`);
+  }
+
+  if (mode === "vercel-blob") {
+    await del(matches.map((m) => m.url));
+  } else {
+    const userDir = getUserLocalDir(bookKey);
+    for (const m of matches) {
+      await fs.unlink(path.join(userDir, m.filename)).catch(() => {});
+    }
+  }
+
+  const metadata = await readBookMetadata(mode, bookKey);
+  const galleryMeta = metadata?.galleryMedia || {};
+  const captions = { ...(galleryMeta.captions || {}) };
+  delete captions[String(index)];
+  await writeBookMetadata(mode, bookKey, {
+    ...(metadata || {}),
+    bookKey,
+    galleryMedia: { ...galleryMeta, captions },
+  });
+
+  return { username: ctx.inputUsername, bookKey, deletedIndex: index };
+}
+
+export function saveGalleryAudio(opts) {
+  return saveSectionAudio({
+    ...opts,
+    filePrefix: "gallery-aud__",
+    metaKey: "galleryMedia",
+    defaultTitle: "Gallery Music",
+  });
+}
+
+export function deleteGalleryAudio(rawUsername) {
+  return deleteSectionAudio({
+    rawUsername,
+    filePrefix: "gallery-aud__",
+    metaKey: "galleryMedia",
+  });
+}
+
+export async function getSpecialNoteMedia(rawUsername, baseUrl = "") {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+
+  let blobs = null;
+  if (mode === "vercel-blob") {
+    blobs = await listAllBlobsWithPrefix(getUserBlobPrefix(bookKey));
+  }
+  const metadata = await readBookMetadata(mode, bookKey, blobs);
+  const specialMeta = metadata?.specialNoteMedia || {};
+
+  let audioUrl = null;
+  if (mode === "vercel-blob" && blobs) {
+    const prefix = getUserBlobPrefix(bookKey);
+    const audBlob = blobs.find((b) => b.pathname.slice(prefix.length).startsWith("special-aud__"));
+    audioUrl = audBlob ? audBlob.url : specialMeta.audioUrl || null;
+  } else {
+    const files = await fs.readdir(getUserLocalDir(bookKey), { withFileTypes: true }).catch(() => []);
+    const audFile = files.find((f) => f.isFile() && f.name.startsWith("special-aud__"));
+    audioUrl = audFile ? resolveMediaUrl(mode, bookKey, audFile.name, null, baseUrl) : null;
+  }
+
+  return {
+    username: ctx.inputUsername,
+    bookKey,
+    storage: mode,
+    audioUrl,
+    audioTitle: specialMeta.audioTitle || null,
+  };
+}
+
+export function saveSpecialNoteAudio(opts) {
+  return saveSectionAudio({
+    ...opts,
+    filePrefix: "special-aud__",
+    metaKey: "specialNoteMedia",
+    defaultTitle: "Special Note Audio",
+  });
+}
+
+export function deleteSpecialNoteAudio(rawUsername) {
+  return deleteSectionAudio({
+    rawUsername,
+    filePrefix: "special-aud__",
+    metaKey: "specialNoteMedia",
+  });
+}
+
+export function saveArrowAudio(opts) {
+  return saveSectionAudio({
+    ...opts,
+    filePrefix: "arrow-aud__",
+    metaKey: "arrowMedia",
+    defaultTitle: "Arrow Sound",
+  });
+}
+
+export function deleteArrowAudio(rawUsername) {
+  return deleteSectionAudio({
+    rawUsername,
+    filePrefix: "arrow-aud__",
+    metaKey: "arrowMedia",
+  });
 }

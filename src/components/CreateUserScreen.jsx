@@ -140,7 +140,14 @@ export default function CreateUserScreen({
             className="auth-submit-btn"
             disabled={isCreating}
           >
-            {isCreating ? "Creating users..." : "Create Admin & Normal Users"}
+            {isCreating ? (
+              <span className="btn-loader-wrap">
+                <span className="api-spinner" aria-hidden="true" />
+                <span>Creating users...</span>
+              </span>
+            ) : (
+              "Create Admin & Normal Users"
+            )}
           </button>
         </form>
 

@@ -480,3 +480,58 @@ export function shutter() {
     s.start(t);
   });
 }
+
+let cachedDummyAudioUrl = null;
+
+/**
+ * Generate a gentle looping music-box WAV Blob URL as dummy fallback audio
+ * when no custom audio file has been uploaded for a book.
+ */
+export function getDummyBookAudioUrl() {
+  if (cachedDummyAudioUrl) return cachedDummyAudioUrl;
+  if (typeof window === "undefined") return "";
+
+  const sampleRate = 22050;
+  const notes = [523.25, 659.25, 783.99, 1046.5, 783.99, 659.25, 587.33, 659.25];
+  const noteSec = 0.45;
+  const totalSamples = Math.floor(sampleRate * notes.length * noteSec);
+  const buffer = new ArrayBuffer(44 + totalSamples * 2);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + totalSamples * 2, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, totalSamples * 2, true);
+
+  const samplesPerNote = Math.floor(sampleRate * noteSec);
+  for (let i = 0; i < totalSamples; i++) {
+    const noteIdx = Math.min(notes.length - 1, Math.floor(i / samplesPerNote));
+    const localT = (i % samplesPerNote) / sampleRate;
+    const freq = notes[noteIdx];
+    const env = Math.min(1, localT / 0.02) * Math.exp(-localT * 4.5);
+    const val =
+      (Math.sin(2 * Math.PI * freq * localT) +
+        0.25 * Math.sin(4 * Math.PI * freq * localT)) *
+      env *
+      0.16;
+    const pcm = Math.max(-1, Math.min(1, val));
+    view.setInt16(44 + i * 2, pcm * 32767, true);
+  }
+
+  const blob = new Blob([buffer], { type: "audio/wav" });
+  cachedDummyAudioUrl = URL.createObjectURL(blob);
+  return cachedDummyAudioUrl;
+}

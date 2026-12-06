@@ -19,6 +19,27 @@ import {
   listUserAudio,
   saveUserAudio,
   deleteUserAudio,
+  getUserPersonalize,
+  saveUserPersonalize,
+  saveBookSettings,
+  getArrowMedia,
+  saveArrowImage,
+  deleteArrowImage,
+  saveArrowAudio,
+  deleteArrowAudio,
+  getHeartsMedia,
+  saveHeartsImage,
+  deleteHeartsImage,
+  saveHeartsAudio,
+  deleteHeartsAudio,
+  getGalleryMedia,
+  saveGalleryImage,
+  deleteGalleryImage,
+  saveGalleryAudio,
+  deleteGalleryAudio,
+  getSpecialNoteMedia,
+  saveSpecialNoteAudio,
+  deleteSpecialNoteAudio,
 } from "./storage.js";
 
 const app = express();
@@ -75,6 +96,8 @@ app.get("/", (_req, res) => {
       listAudio: "GET /api/books/:username/audio",
       uploadAudio: "POST /api/books/:username/audio",
       deleteAudio: "DELETE /api/books/:username/audio/:index",
+      getPersonalize: "GET /api/books/:username/personalize",
+      savePersonalize: "PUT /api/books/:username/personalize",
     },
   });
 });
@@ -231,6 +254,257 @@ app.delete(
       rawUsername: req.params.username,
       indexInput: req.params.index,
     });
+    res.json(result);
+  })
+);
+
+// Personalize form data
+app.get(
+  "/api/books/:username/personalize",
+  asyncHandler(async (req, res) => {
+    const result = await getUserPersonalize(req.params.username);
+    res.json(result);
+  })
+);
+
+app.put(
+  "/api/books/:username/personalize",
+  asyncHandler(async (req, res) => {
+    const result = await saveUserPersonalize({
+      rawUsername: req.params.username,
+      data: req.body,
+    });
+    res.json(result);
+  })
+);
+
+app.patch(
+  "/api/books/:username/personalize",
+  asyncHandler(async (req, res) => {
+    const result = await saveUserPersonalize({
+      rawUsername: req.params.username,
+      data: req.body,
+    });
+    res.json(result);
+  })
+);
+
+// Book settings (pageCount)
+app.put(
+  "/api/books/:username/book-settings",
+  asyncHandler(async (req, res) => {
+    const result = await saveBookSettings({
+      rawUsername: req.params.username,
+      pageCount: req.body?.pageCount,
+    });
+    res.json(result);
+  })
+);
+
+// Arrow Heart Hit media (custom heart-shaped image + hit audio)
+app.get(
+  "/api/books/:username/arrow",
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await getArrowMedia(req.params.username, baseUrl);
+    res.json(result);
+  })
+);
+
+app.post(
+  "/api/books/:username/arrow/image",
+  upload.single("image"),
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await saveArrowImage({
+      rawUsername: req.params.username,
+      file: req.file,
+      baseUrl,
+    });
+    res.status(201).json(result);
+  })
+);
+
+app.delete(
+  "/api/books/:username/arrow/image",
+  asyncHandler(async (req, res) => {
+    const result = await deleteArrowImage(req.params.username);
+    res.json(result);
+  })
+);
+
+app.post(
+  "/api/books/:username/arrow/audio",
+  upload.single("audio"),
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await saveArrowAudio({
+      rawUsername: req.params.username,
+      file: req.file,
+      titleInput: req.body?.title,
+      baseUrl,
+    });
+    res.status(201).json(result);
+  })
+);
+
+app.delete(
+  "/api/books/:username/arrow/audio",
+  asyncHandler(async (req, res) => {
+    const result = await deleteArrowAudio(req.params.username);
+    res.json(result);
+  })
+);
+
+// "You Are My Little Hearts" screen media (images + song)
+app.get(
+  "/api/books/:username/hearts",
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await getHeartsMedia(req.params.username, baseUrl);
+    res.json(result);
+  })
+);
+
+app.post(
+  "/api/books/:username/hearts/images",
+  upload.single("image"),
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await saveHeartsImage({
+      rawUsername: req.params.username,
+      file: req.file,
+      indexInput: req.body?.index ?? req.query?.index,
+      captionInput: req.body?.caption,
+      baseUrl,
+    });
+    res.status(201).json(result);
+  })
+);
+
+app.delete(
+  "/api/books/:username/hearts/images/:index",
+  asyncHandler(async (req, res) => {
+    const result = await deleteHeartsImage({
+      rawUsername: req.params.username,
+      indexInput: req.params.index,
+    });
+    res.json(result);
+  })
+);
+
+app.post(
+  "/api/books/:username/hearts/audio",
+  upload.single("audio"),
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await saveHeartsAudio({
+      rawUsername: req.params.username,
+      file: req.file,
+      titleInput: req.body?.title,
+      baseUrl,
+    });
+    res.status(201).json(result);
+  })
+);
+
+app.delete(
+  "/api/books/:username/hearts/audio",
+  asyncHandler(async (req, res) => {
+    const result = await deleteHeartsAudio(req.params.username);
+    res.json(result);
+  })
+);
+
+// Gallery (before Finale) media (images + music)
+app.get(
+  "/api/books/:username/gallery",
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await getGalleryMedia(req.params.username, baseUrl);
+    res.json(result);
+  })
+);
+
+app.post(
+  "/api/books/:username/gallery/images",
+  upload.single("image"),
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await saveGalleryImage({
+      rawUsername: req.params.username,
+      file: req.file,
+      indexInput: req.body?.index ?? req.query?.index,
+      captionInput: req.body?.caption,
+      baseUrl,
+    });
+    res.status(201).json(result);
+  })
+);
+
+app.delete(
+  "/api/books/:username/gallery/images/:index",
+  asyncHandler(async (req, res) => {
+    const result = await deleteGalleryImage({
+      rawUsername: req.params.username,
+      indexInput: req.params.index,
+    });
+    res.json(result);
+  })
+);
+
+app.post(
+  "/api/books/:username/gallery/audio",
+  upload.single("audio"),
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await saveGalleryAudio({
+      rawUsername: req.params.username,
+      file: req.file,
+      titleInput: req.body?.title,
+      baseUrl,
+    });
+    res.status(201).json(result);
+  })
+);
+
+app.delete(
+  "/api/books/:username/gallery/audio",
+  asyncHandler(async (req, res) => {
+    const result = await deleteGalleryAudio(req.params.username);
+    res.json(result);
+  })
+);
+
+// Special Note (at the very end) audio
+app.get(
+  "/api/books/:username/special-note",
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await getSpecialNoteMedia(req.params.username, baseUrl);
+    res.json(result);
+  })
+);
+
+app.post(
+  "/api/books/:username/special-note/audio",
+  upload.single("audio"),
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await saveSpecialNoteAudio({
+      rawUsername: req.params.username,
+      file: req.file,
+      titleInput: req.body?.title,
+      baseUrl,
+    });
+    res.status(201).json(result);
+  })
+);
+
+app.delete(
+  "/api/books/:username/special-note/audio",
+  asyncHandler(async (req, res) => {
+    const result = await deleteSpecialNoteAudio(req.params.username);
     res.json(result);
   })
 );

@@ -23,6 +23,7 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
   const [hasCam, setHasCam] = useState(false);
   const [hasMic, setHasMic] = useState(false);
   const [notice, setNotice] = useState("");
+  const [weakBlowHint, setWeakBlowHint] = useState(false);
   const [camState, setCamState] = useState("prompt"); // prompt | asking | on | denied
   const camTokenRef = useRef(0);
   const [photo, setPhoto] = useState(null);
@@ -36,6 +37,9 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
   const rafRef = useRef(0);
   const timersRef = useRef([]);
   const blownRef = useRef([]);
+  const blowingAllRef = useRef(false);
+  const weakHintUntilRef = useRef(0);
+  const weakHintStateRef = useRef(false);
   const windRef = useRef(0);
   const gustRef = useRef(0);
   const phaseRef = useRef(phase);
@@ -82,6 +86,8 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
   const celebrate = () => {
     if (phaseRef.current === "done") return;
     setPhase("done");
+    weakHintStateRef.current = false;
+    setWeakBlowHint(false);
     cancelAnimationFrame(rafRef.current);
     windRef.current = 0;
     stageRef.current?.style.setProperty("--wind", 0);
@@ -128,9 +134,13 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
     if (blownRef.current.length === CANDLE_X.length) later(celebrate, 900);
   };
 
-  const blowRandom = () => {
+  const blowAll = () => {
+    if (blowingAllRef.current) return;
     const left = CANDLE_X.map((_, i) => i).filter((i) => !blownRef.current.includes(i));
-    if (left.length) blow(left[Math.floor(Math.random() * left.length)]);
+    if (!left.length) return;
+    blowingAllRef.current = true;
+    gustRef.current = 1;
+    left.forEach((idx, n) => later(() => blow(idx), n * 90));
   };
 
   /* ---------- wind + microphone loop ---------- */
@@ -149,46 +159,95 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
 
       if (mic) {
         mic.analyser.getFloatTimeDomainData(td);
-        let sum = 0;
-        for (let i = 0; i < td.length; i++) sum += td[i] * td[i];
+        let sum = 0, peakAmp = 0;
+        for (let i = 0; i < td.length; i++) {
+          const v = td[i];
+          sum += v * v;
+          const a = Math.abs(v);
+          if (a > peakAmp) peakAmp = a;
+        }
         const rms = Math.sqrt(sum / td.length);
+        const crest = peakAmp / (rms + 1e-12); // Sharp clicks/claps have high crest factor (> 6)
 
         mic.analyser.getFloatFrequencyData(fd);
-        let logSum = 0, linSum = 0, n = 0, low = 0, total = 0;
+        let logSum = 0, linSum = 0, maxMidBin = 0, n = 0;
+        let infraBass = 0, voiceMid = 0, low = 0, total = 0;
         for (let i = 1; i < fd.length; i++) {
           const p = Math.pow(10, fd[i] / 10);
           const hz = i * binHz;
           total += p;
-          if (hz < 500) low += p;
-          if (hz >= 150 && hz <= 3000) { logSum += Math.log(p + 1e-12); linSum += p; n++; }
+          if (hz < 120) infraBass += p;
+          if (hz < 350) low += p;
+          if (hz >= 250 && hz <= 2500) {
+            voiceMid += p;
+            if (p > maxMidBin) maxMidBin = p;
+          }
+          if (hz >= 200 && hz <= 3000) {
+            logSum += Math.log(p + 1e-12);
+            linSum += p;
+            n++;
+          }
         }
-        const flatness = n ? Math.exp(logSum / n) / (linSum / n + 1e-12) : 0;
+        const meanMid = n ? linSum / n : 0;
+        const flatness = meanMid ? Math.exp(logSum / n) / (meanMid + 1e-12) : 0;
+        const peakToAvg = meanMid ? maxMidBin / (meanMid + 1e-12) : 99;
         const lowShare = low / (total + 1e-12);
+        const infraDominance = infraBass / (voiceMid + 1e-12);
 
-        // Learn the room's background noise for the first ~0.8s, then keep tracking it slowly.
-        if (now - startedAt < 800) { floor = (floor * samples + rms) / (samples + 1); samples++; }
-        else if (rms < floor * 2) floor = floor * 0.995 + rms * 0.005;
+        // Learn the room's background noise for the first ~0.7s, then keep tracking it slowly.
+        if (now - startedAt < 700) { floor = (floor * samples + rms) / (samples + 1); samples++; }
+        else if (rms < floor * 1.8) floor = floor * 0.995 + rms * 0.005;
 
-        const threshold = Math.max(0.035, floor * 4);
-        // Breath is noisy (flat spectrum) or a low rumble on the mic; singing and talking are tonal.
-        const breathy = flatness > 0.12 || lowShare > 0.7;
-        if (breathy && rms > threshold && now - startedAt > 800) level = clamp01((rms - threshold) / (threshold * 3) + 0.2);
+        const threshold = Math.max(0.015, floor * 2.4);
+        const softThreshold = Math.max(0.007, floor * 1.35);
+
+        // Strict blow-only check (rejects speech, singing, music, and sharp taps/claps)
+        // tuned so a steady medium blow extinguishes all candles cleanly:
+        const isWindBuffet = infraDominance > 2.6 && lowShare > 0.70 && crest < 6.5;
+        const isBreathTurbulence = flatness > 0.16 && peakToAvg < 11 && lowShare > 0.45 && crest < 5.5;
+        const isBlow = isWindBuffet || isBreathTurbulence;
+
+        if (isBlow && rms > threshold && now - startedAt > 700) {
+          level = clamp01((rms - threshold) / (threshold * 1.8) + 0.45);
+        } else if (
+          isBlow &&
+          rms > softThreshold &&
+          now - startedAt > 700 &&
+          phaseRef.current === "lit" &&
+          !blowingAllRef.current
+        ) {
+          weakHintUntilRef.current = now + 2600;
+        }
+      }
+
+      const showWeak =
+        phaseRef.current === "lit" &&
+        !blowingAllRef.current &&
+        now < weakHintUntilRef.current;
+      if (showWeak !== weakHintStateRef.current) {
+        weakHintStateRef.current = showWeak;
+        setWeakBlowHint(showWeak);
       }
 
       gustRef.current = Math.max(0, gustRef.current - dt * 1.6);
       const target = Math.max(level, gustRef.current);
-      windRef.current += (target - windRef.current) * (target > windRef.current ? 0.35 : 0.08);
+      windRef.current += (target - windRef.current) * (target > windRef.current ? 0.4 : 0.08);
       const wind = windRef.current < 0.01 ? 0 : windRef.current;
       const st = stageRef.current;
       if (st) {
         st.style.setProperty("--wind", wind.toFixed(3));
-        st.classList.toggle("is-blowing", wind > 0.25);
+        st.classList.toggle("is-blowing", wind > 0.2);
       }
 
       if (level > 0 && phaseRef.current === "lit") {
         power += level * dt;
-        if (power > (level > 0.75 ? 0.22 : 0.4)) { power = 0; blowRandom(); }
-      } else power = Math.max(0, power - dt * 0.6);
+        if (power > 0.11) { power = 0; blowAll(); }
+      } else {
+        if (power > 0.03 && power < 0.11 && phaseRef.current === "lit" && !blowingAllRef.current) {
+          weakHintUntilRef.current = now + 2600;
+        }
+        power = Math.max(0, power - dt * 1.2);
+      }
 
       if (phaseRef.current === "lit" || phaseRef.current === "lighting") rafRef.current = requestAnimationFrame(tick);
     };
@@ -297,6 +356,10 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
       setPhase("idle");
       setLitCount(0);
       blownRef.current = [];
+      blowingAllRef.current = false;
+      weakHintUntilRef.current = 0;
+      weakHintStateRef.current = false;
+      setWeakBlowHint(false);
       setBlownCandles([]);
       setHasCam(false);
       setHasMic(false);
@@ -333,14 +396,10 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
     : flamesLeft === 0
     ? "Hold on to that wish."
     : hasMic
-    ? flamesLeft === 1
-      ? "One flame left. Blow harder!"
-      : `Blow at your screen like it's the real cake. ${flamesLeft} to go.`
-    : flamesLeft === 1
-    ? "One flame left. Make it count!"
+    ? "Blow the candles gently into your mic!"
     : camState === "prompt" || camState === "asking"
-    ? "Make a wish, then tap the flames, or turn on your camera and blow for real."
-    : `Tap the flames to blow them out. ${flamesLeft} to go.`;
+    ? "Make a wish and blow the candles — tap the flames, or allow camera & mic."
+    : "Blow the candles by tapping the flames.";
 
   const eyebrow = isLit
     ? birthdayData.age == null ? "Lights on" : `${birthdayData.age} trips around the sun`
@@ -375,7 +434,7 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
               ))}
             </span>
           ) : (
-            "Make a wish, then blow."
+            "Blow the candles!"
           )}
         </h1>
         <p className="lede" id="cake-sub" aria-live="polite">{subtitle}</p>
@@ -492,6 +551,14 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
             </g>
           </svg>
         </div>
+
+        {phase === "lit" && flamesLeft > 0 && (
+          <p className="cake-blow-cue" aria-live="polite">
+            {weakBlowHint
+              ? "💨 Blow is a little low — try blowing a bit stronger!"
+              : "💨 Blow the candles!"}
+          </p>
+        )}
 
         <div className="cam-slot">
           {photo ? (

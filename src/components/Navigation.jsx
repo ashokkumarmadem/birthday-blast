@@ -1,10 +1,11 @@
 import { useState, useEffect } from "react";
-import { NEXT_LABEL } from "../config/birthdayData";
+import { getNextLabel } from "../config/birthdayData";
 import { centre } from "../utils/fx";
 import { tapChime, onSongStateChange } from "../utils/audio";
 
 export default function Navigation({
   sceneNames,
+  birthdayData,
   currentIndex,
   currentTone,
   doneMap,
@@ -31,7 +32,7 @@ export default function Navigation({
   const canSkip =
     ["cake", "gift", "scratch", "arrow", "letter"].includes(currentScene) &&
     !doneMap[currentScene];
-  const nextLabel = canSkip ? "Skip" : NEXT_LABEL[currentScene];
+  const nextLabel = canSkip ? "Skip" : getNextLabel(currentScene, birthdayData);
 
   return (
     <>

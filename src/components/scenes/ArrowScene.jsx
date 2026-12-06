@@ -1,5 +1,14 @@
 import { useState, useRef, useEffect } from "react";
 import { BIRTHDAY } from "../../config/birthdayData";
+import {
+  fetchArrowMedia,
+  uploadArrowImage,
+  deleteArrowImage,
+  uploadArrowAudio,
+  deleteArrowAudio,
+  normalizeUsername,
+  isValidUsername,
+} from "../../utils/bookApi";
 import { puff, pop, chime } from "../../utils/audio";
 import { heartBurst, centre } from "../../utils/fx";
 
@@ -7,10 +16,26 @@ const STRING_REST = 165;
 const STRING_DRAWN = 118;
 const ARROW_LEN = 140;
 const ARROW_Y = 135;
+const HEART_CLIP_PATH =
+  "M335 168C272 126 283 72 314 72C328 72 335 84 335 94C335 84 342 72 356 72C387 72 398 126 335 168z";
 
-export default function ArrowScene({ hidden, ref, onComplete }) {
+export default function ArrowScene({
+  hidden,
+  ref,
+  username = "superstar",
+  role = "user",
+  soundOn = true,
+  onComplete,
+}) {
+  const isAdmin = role === "admin";
+  const activeUsername = normalizeUsername(username) || "superstar";
+
   const [hasHit, setHasHit] = useState(false);
   const [isCheering, setIsCheering] = useState(false);
+  const [arrowImageUrl, setArrowImageUrl] = useState(null);
+  const [arrowAudioUrl, setArrowAudioUrl] = useState(null);
+  const [isLoadingMedia, setIsLoadingMedia] = useState(false);
+  const [statusMessage, setStatusMessage] = useState("");
 
   const bowstringRef = useRef(null);
   const pullArmRef = useRef(null);
@@ -18,6 +43,10 @@ export default function ArrowScene({ hidden, ref, onComplete }) {
   const arrowRef = useRef(null);
   const loveRef = useRef(null);
   const boyRef = useRef(null);
+  const imgInputRef = useRef(null);
+  const audInputRef = useRef(null);
+  const hitAudioRef = useRef(null);
+  const preloadedImgRef = useRef(null);
 
   const shootingRef = useRef(false);
   const shotRunRef = useRef(0);
@@ -70,11 +99,49 @@ export default function ArrowScene({ hidden, ref, onComplete }) {
     };
   }, []);
 
+  // Load custom arrow image & audio once per username
+  useEffect(() => {
+    if (!isValidUsername(activeUsername)) return;
+    let cancelled = false;
+    setIsLoadingMedia(true);
+    setStatusMessage("Loading arrow media...");
+
+    fetchArrowMedia(activeUsername)
+      .then((res) => {
+        if (cancelled) return;
+        setArrowImageUrl(res.imageUrl || null);
+        setArrowAudioUrl(res.audioUrl || null);
+        setStatusMessage("");
+      })
+      .catch(() => {
+        if (!cancelled) setStatusMessage("");
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingMedia(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeUsername]);
+
+  // Preload heart image for Canvas heart-shaped burst particles
+  useEffect(() => {
+    if (!arrowImageUrl) {
+      preloadedImgRef.current = null;
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = arrowImageUrl;
+    preloadedImgRef.current = img;
+  }, [arrowImageUrl]);
+
   const heartHit = () => {
     shootingRef.current = false;
     if (loveRef.current) {
       const [x, y] = centre(loveRef.current);
-      heartBurst(x, y);
+      heartBurst(x, y, arrowImageUrl ? preloadedImgRef.current : null);
       loveRef.current.animate(
         [
           { transform: "scale(1)" },
@@ -86,8 +153,16 @@ export default function ArrowScene({ hidden, ref, onComplete }) {
       );
     }
 
-    pop();
-    chime(784, null, 1.2, 0.25);
+    if (arrowAudioUrl && soundOn && hitAudioRef.current) {
+      hitAudioRef.current.currentTime = 0;
+      hitAudioRef.current.play().catch(() => {
+        pop();
+        chime(784, null, 1.2, 0.25);
+      });
+    } else {
+      pop();
+      chime(784, null, 1.2, 0.25);
+    }
 
     setIsCheering(false);
     requestAnimationFrame(() => {
@@ -144,8 +219,97 @@ export default function ArrowScene({ hidden, ref, onComplete }) {
     );
   };
 
+  const handleImageUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !isAdmin) return;
+    setIsLoadingMedia(true);
+    setStatusMessage("Uploading heart image...");
+    try {
+      const res = await uploadArrowImage(activeUsername, file);
+      setArrowImageUrl(res.imageUrl);
+      setStatusMessage("Heart image saved!");
+      pop();
+    } catch (err) {
+      setStatusMessage(err.message || "Image upload failed");
+    } finally {
+      setIsLoadingMedia(false);
+    }
+  };
+
+  const handleRemoveImage = async () => {
+    if (!isAdmin) return;
+    setIsLoadingMedia(true);
+    setStatusMessage("Removing heart image...");
+    try {
+      await deleteArrowImage(activeUsername);
+      setArrowImageUrl(null);
+      setStatusMessage("Reverted to classic hearts");
+    } catch (err) {
+      setStatusMessage(err.message || "Failed to remove image");
+    } finally {
+      setIsLoadingMedia(false);
+    }
+  };
+
+  const handleAudioUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !isAdmin) return;
+    setIsLoadingMedia(true);
+    setStatusMessage("Uploading hit audio...");
+    try {
+      const res = await uploadArrowAudio(activeUsername, file, file.name);
+      setArrowAudioUrl(res.audioUrl);
+      setStatusMessage("Hit audio saved!");
+      pop();
+    } catch (err) {
+      setStatusMessage(err.message || "Audio upload failed");
+    } finally {
+      setIsLoadingMedia(false);
+    }
+  };
+
+  const handleRemoveAudio = async () => {
+    if (!isAdmin) return;
+    setIsLoadingMedia(true);
+    setStatusMessage("Removing hit audio...");
+    try {
+      await deleteArrowAudio(activeUsername);
+      setArrowAudioUrl(null);
+      setStatusMessage("Reverted to default chime");
+    } catch (err) {
+      setStatusMessage(err.message || "Failed to remove audio");
+    } finally {
+      setIsLoadingMedia(false);
+    }
+  };
+
   return (
     <section ref={ref} className="scene" id="arrow" data-tone="sky" hidden={hidden}>
+      {isAdmin && (
+        <>
+          <input
+            ref={imgInputRef}
+            type="file"
+            accept="image/*"
+            style={{ display: "none" }}
+            onChange={handleImageUpload}
+          />
+          <input
+            ref={audInputRef}
+            type="file"
+            accept="audio/*"
+            style={{ display: "none" }}
+            onChange={handleAudioUpload}
+          />
+        </>
+      )}
+
+      {arrowAudioUrl && (
+        <audio ref={hitAudioRef} src={arrowAudioUrl} preload="auto" style={{ display: "none" }} />
+      )}
+
       <div className="copy">
         <p className="eyebrow rise" style={{ "--i": 0 }}>
           He never misses
@@ -158,7 +322,61 @@ export default function ArrowScene({ hidden, ref, onComplete }) {
         </p>
       </div>
 
-      <div className="stage" data-gesture="true">
+      <div className="stage arrow-stage" data-gesture="true">
+        {isAdmin ? (
+          <div className="arrow-admin-bar">
+            <button
+              type="button"
+              className="book-user-btn"
+              disabled={isLoadingMedia}
+              onClick={() => imgInputRef.current?.click()}
+            >
+              📷 {arrowImageUrl ? "Change Heart Image" : "Heart Image"}
+            </button>
+            {arrowImageUrl && (
+              <button
+                type="button"
+                className="book-user-btn"
+                disabled={isLoadingMedia}
+                onClick={handleRemoveImage}
+              >
+                ✕ Image
+              </button>
+            )}
+            <button
+              type="button"
+              className="book-user-btn"
+              disabled={isLoadingMedia}
+              onClick={() => audInputRef.current?.click()}
+            >
+              🎵 {arrowAudioUrl ? "Change Audio" : "Hit Audio"}
+            </button>
+            {arrowAudioUrl && (
+              <button
+                type="button"
+                className="book-user-btn"
+                disabled={isLoadingMedia}
+                onClick={handleRemoveAudio}
+              >
+                ✕ Audio
+              </button>
+            )}
+            {(isLoadingMedia || statusMessage) && (
+              <span className="book-upload-status" role="status">
+                {isLoadingMedia && <span className="api-spinner" aria-hidden="true" />}
+                <span>{statusMessage || "Loading..."}</span>
+              </span>
+            )}
+          </div>
+        ) : (
+          isLoadingMedia && (
+            <div className="api-loader-pill" role="status">
+              <span className="api-spinner" aria-hidden="true" />
+              <span>Loading...</span>
+            </div>
+          )
+        )}
+
         <button
           className="shot"
           id="shot"
@@ -266,10 +484,7 @@ export default function ArrowScene({ hidden, ref, onComplete }) {
             </g>
             <g transform="translate(50 0)">
               <g ref={loveRef} className="love" id="love">
-                <path
-                  d="M335 168C272 126 283 72 314 72C328 72 335 84 335 94C335 84 342 72 356 72C387 72 398 126 335 168z"
-                  fill="#c8155b"
-                />
+                <path d={HEART_CLIP_PATH} fill="#c8155b" />
                 <path
                   d="M306 88C298 94 298 108 304 116"
                   stroke="#fff4e6"

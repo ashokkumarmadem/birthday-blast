@@ -85,7 +85,14 @@ export default function EntryScreen({
             className="auth-submit-btn"
             disabled={isChecking || !username.trim()}
           >
-            {isChecking ? "Checking with server..." : "Open Book →"}
+            {isChecking ? (
+              <span className="btn-loader-wrap">
+                <span className="api-spinner" aria-hidden="true" />
+                <span>Checking with server...</span>
+              </span>
+            ) : (
+              "Open Book →"
+            )}
           </button>
         </form>
       </div>

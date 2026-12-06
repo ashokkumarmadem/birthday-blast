@@ -25,6 +25,12 @@ export const DEFAULT_BIRTHDAY = {
     "Thank you for every late-night talk, every terrible joke and every time you showed up without being asked.",
     "I hope this year gives you everything you've been too polite to ask for.",
   ],
+  showGallery: false,
+  showSpecialNote: false,
+  specialNote: {
+    title: "A Special Note For You",
+    message: "Thank you for being the brightest part of every single day. Always keep smiling!",
+  },
 };
 
 const STORAGE_KEY = "birthday_webapp_custom_data_v1";
@@ -111,8 +117,42 @@ export const SCENE_NAMES = [
   "scratch",
   "arrow",
   "letter",
-  "finale"
+  "gallery",
+  "finale",
+  "specialNote"
 ];
+
+export function getActiveScenes(data) {
+  const scenes = [
+    "intro",
+    "cake",
+    "gift",
+    "memories",
+    "scratch",
+    "arrow",
+    "letter",
+  ];
+  if (data?.showGallery) scenes.push("gallery");
+  scenes.push("finale");
+  if (data?.showSpecialNote) scenes.push("specialNote");
+  return scenes;
+}
+
+export function getNextLabel(sceneName, data) {
+  if (sceneName === "letter") {
+    return data?.showGallery ? "See the gallery" : "One last thing";
+  }
+  if (sceneName === "gallery") {
+    return "One last thing";
+  }
+  if (sceneName === "finale") {
+    return data?.showSpecialNote ? "One special note" : "Watch it again";
+  }
+  if (sceneName === "specialNote") {
+    return "Watch it again";
+  }
+  return NEXT_LABEL[sceneName] || "Next";
+}
 
 export const NEXT_LABEL = {
   intro: "Light the candles",
@@ -122,7 +162,9 @@ export const NEXT_LABEL = {
   scratch: "Who's that?",
   arrow: "Read your letter",
   letter: "One last thing",
+  gallery: "One last thing",
   finale: "Watch it again",
+  specialNote: "Watch it again",
 };
 
 export const SCENE_TONES = {
@@ -133,5 +175,7 @@ export const SCENE_TONES = {
   scratch: "tomato",
   arrow: "sky",
   letter: "blush",
-  finale: "dark"
+  gallery: "teal",
+  finale: "dark",
+  specialNote: "pink",
 };

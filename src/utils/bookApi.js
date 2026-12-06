@@ -182,3 +182,268 @@ export async function deleteUserBookAudio(username, index = 0) {
   );
   return parseJsonResponse(res);
 }
+
+export async function fetchUserPersonalize(username) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/personalize`
+  );
+  return parseJsonResponse(res);
+}
+
+export async function saveUserPersonalize(username, data) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/personalize`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function saveBookSettings(username, pageCount) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/book-settings`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pageCount }),
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function fetchArrowMedia(username) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/arrow`
+  );
+  return parseJsonResponse(res);
+}
+
+export async function uploadArrowImage(username, file) {
+  const clean = normalizeUsername(username);
+  const formData = new FormData();
+  formData.append("image", file);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/arrow/image`,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function deleteArrowImage(username) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/arrow/image`,
+    {
+      method: "DELETE",
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function uploadArrowAudio(username, file, title) {
+  const clean = normalizeUsername(username);
+  const formData = new FormData();
+  formData.append("audio", file);
+  if (typeof title === "string" && title.trim()) {
+    formData.append("title", title.trim());
+  }
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/arrow/audio`,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function deleteArrowAudio(username) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/arrow/audio`,
+    {
+      method: "DELETE",
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function fetchHeartsMedia(username) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/hearts`
+  );
+  return parseJsonResponse(res);
+}
+
+export async function uploadHeartsImage(username, file, index, caption) {
+  const clean = normalizeUsername(username);
+  const formData = new FormData();
+  formData.append("image", file);
+  if (index !== undefined && index !== null) {
+    formData.append("index", String(index));
+  }
+  if (typeof caption === "string") {
+    formData.append("caption", caption);
+  }
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/hearts/images`,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function deleteHeartsImage(username, index) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/hearts/images/${index}`,
+    {
+      method: "DELETE",
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function uploadHeartsAudio(username, file, title) {
+  const clean = normalizeUsername(username);
+  const formData = new FormData();
+  formData.append("audio", file);
+  if (typeof title === "string" && title.trim()) {
+    formData.append("title", title.trim());
+  }
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/hearts/audio`,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function deleteHeartsAudio(username) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/hearts/audio`,
+    {
+      method: "DELETE",
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function fetchGalleryMedia(username) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/gallery`
+  );
+  return parseJsonResponse(res);
+}
+
+export async function uploadGalleryImage(username, file, index, caption) {
+  const clean = normalizeUsername(username);
+  const formData = new FormData();
+  formData.append("image", file);
+  if (index !== undefined && index !== null) {
+    formData.append("index", String(index));
+  }
+  if (typeof caption === "string") {
+    formData.append("caption", caption);
+  }
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/gallery/images`,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function deleteGalleryImage(username, index) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/gallery/images/${index}`,
+    {
+      method: "DELETE",
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function uploadGalleryAudio(username, file, title) {
+  const clean = normalizeUsername(username);
+  const formData = new FormData();
+  formData.append("audio", file);
+  if (typeof title === "string" && title.trim()) {
+    formData.append("title", title.trim());
+  }
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/gallery/audio`,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function deleteGalleryAudio(username) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/gallery/audio`,
+    {
+      method: "DELETE",
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function fetchSpecialNoteMedia(username) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/special-note`
+  );
+  return parseJsonResponse(res);
+}
+
+export async function uploadSpecialNoteAudio(username, file, title) {
+  const clean = normalizeUsername(username);
+  const formData = new FormData();
+  formData.append("audio", file);
+  if (typeof title === "string" && title.trim()) {
+    formData.append("title", title.trim());
+  }
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/special-note/audio`,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function deleteSpecialNoteAudio(username) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/special-note/audio`,
+    {
+      method: "DELETE",
+    }
+  );
+  return parseJsonResponse(res);
+}
