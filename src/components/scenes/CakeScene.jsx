@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import { DEFAULT_BIRTHDAY } from "../../config/birthdayData";
+import { DEFAULT_BIRTHDAY, calculateBirthdayStats } from "../../config/birthdayData";
 import { puff, playSong, ignite, shutter } from "../../utils/audio";
 import { smoke, rain, centre, burst, firework } from "../../utils/fx";
 
@@ -387,10 +387,17 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
     later(() => blow(idx), 160);
   };
 
+  const bdayStats = calculateBirthdayStats(birthdayData.birthDate);
+  const displayAge = bdayStats ? bdayStats.age : birthdayData.age;
+
   const subtitle = isLit
-    ? birthdayData.age == null
+    ? bdayStats
+      ? bdayStats.isBirthdayToday
+        ? `Happy Birthday (${bdayStats.formattedDate})! That's ${bdayStats.daysLived.toLocaleString()} amazing days of you today 🎂✨`
+        : `That's ${bdayStats.daysLived.toLocaleString()} days of you so far (next birthday in ${bdayStats.daysUntilNext} day${bdayStats.daysUntilNext === 1 ? "" : "s"}) ✨`
+      : displayAge == null
       ? "The world got better the day you showed up."
-      : `That's about ${Math.round(birthdayData.age * 365.25).toLocaleString()} days of you so far.`
+      : `That's about ${Math.round(displayAge * 365.25).toLocaleString()} days of you so far.`
     : phase !== "lit"
     ? "Lighting the candles…"
     : flamesLeft === 0
@@ -402,7 +409,7 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
     : "Blow the candles by tapping the flames.";
 
   const eyebrow = isLit
-    ? birthdayData.age == null ? "Lights on" : `${birthdayData.age} trips around the sun`
+    ? displayAge == null ? "Lights on" : `${displayAge} trips around the sun`
     : "Close your eyes first";
 
   const greetingText = `Happy Birthday, ${birthdayData.name}!`;
@@ -508,7 +515,7 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
               <path d="M180 196l8 0" stroke="#ffc22e" />
             </g>
             <text x="180" y="292" textAnchor="middle" fontFamily="Shrikhand, Georgia, serif" fontSize="38" fill="#ffc22e">
-              {birthdayData.age ?? ""}
+              {displayAge ?? ""}
             </text>
 
             <g id="candles">

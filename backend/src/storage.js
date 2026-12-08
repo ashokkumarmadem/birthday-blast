@@ -1056,6 +1056,15 @@ function normalizePersonalizePayload(data = {}) {
     if (trimmed) clean.name = trimmed;
   }
 
+  if (data.birthDate === null || data.birthDate === "") {
+    clean.birthDate = "";
+  } else if (typeof data.birthDate === "string") {
+    const trimmed = data.birthDate.trim().slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      clean.birthDate = trimmed;
+    }
+  }
+
   if (data.age === null || data.age === "") {
     clean.age = null;
   } else if (data.age !== undefined) {

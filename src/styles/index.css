@@ -2200,6 +2200,28 @@ h1 {
   background: rgba(255, 255, 255, 0.1);
 }
 
+.form-group input[type="date"] {
+  color-scheme: dark;
+}
+
+.customizer-date-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(76, 201, 240, 0.12);
+  border: 1px solid rgba(76, 201, 240, 0.28);
+  color: rgba(255, 248, 240, 0.94);
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+
+.customizer-date-stats strong {
+  color: var(--amber);
+}
+
 .form-row.two-cols {
   display: grid;
   grid-template-columns: 1fr 1fr;

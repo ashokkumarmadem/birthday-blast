@@ -1,5 +1,10 @@
 import { useState, useEffect } from "react";
-import { DEFAULT_BIRTHDAY, generateShareUrl, saveBirthdayData } from "../config/birthdayData";
+import {
+  DEFAULT_BIRTHDAY,
+  calculateBirthdayStats,
+  generateShareUrl,
+  saveBirthdayData,
+} from "../config/birthdayData";
 import {
   normalizeUsername,
   saveUserPersonalize,
@@ -26,6 +31,7 @@ export default function CustomizerModal({
 
   const [name, setName] = useState(birthdayData.name);
   const [from, setFrom] = useState(birthdayData.from);
+  const [birthDate, setBirthDate] = useState(birthdayData.birthDate || "");
   const [age, setAge] = useState(birthdayData.age ?? "");
   const [prizeTitle, setPrizeTitle] = useState(birthdayData.prize?.title || "");
   const [prizeText, setPrizeText] = useState(birthdayData.prize?.text || "");
@@ -59,7 +65,10 @@ export default function CustomizerModal({
   const syncFromProps = (data) => {
     setName(data.name);
     setFrom(data.from);
-    setAge(data.age ?? "");
+    const nextDob = data.birthDate || "";
+    setBirthDate(nextDob);
+    const stats = calculateBirthdayStats(nextDob);
+    setAge(stats ? String(stats.age) : data.age ?? "");
     setPrizeTitle(data.prize?.title || "");
     setPrizeText(data.prize?.text || "");
     setWishesText(data.wishes ? data.wishes.join(", ") : "");
@@ -91,6 +100,30 @@ export default function CustomizerModal({
     setIsOpen(true);
   };
 
+  const handleBirthDateChange = (e) => {
+    const val = e.target.value;
+    setBirthDate(val);
+    const stats = calculateBirthdayStats(val);
+    if (stats) {
+      setAge(String(stats.age));
+    }
+  };
+
+  const bdayStats = calculateBirthdayStats(birthDate);
+  const parsedManualAge = parseInt(age, 10);
+  const fallbackDays =
+    !bdayStats && age !== "" && !isNaN(parsedManualAge) && parsedManualAge >= 0
+      ? Math.round(parsedManualAge * 365.25)
+      : null;
+
+  const todayIso = (() => {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  })();
+
   const handleSave = async (e) => {
     e.preventDefault();
     setSaveError("");
@@ -104,10 +137,18 @@ export default function CustomizerModal({
       .map((p) => p.trim())
       .filter(Boolean);
 
+    const computedStats = calculateBirthdayStats(birthDate);
+    const resolvedAge = computedStats
+      ? computedStats.age
+      : age === ""
+      ? null
+      : parseInt(age, 10);
+
     const payload = {
       name: name.trim() || DEFAULT_BIRTHDAY.name,
       from: from.trim() || DEFAULT_BIRTHDAY.from,
-      age: age === "" ? null : parseInt(age, 10),
+      birthDate: computedStats ? computedStats.birthDate : "",
+      age: resolvedAge,
       wishes: wishesList.length > 0 ? wishesList : DEFAULT_BIRTHDAY.wishes,
       prize: {
         title: prizeTitle.trim() || DEFAULT_BIRTHDAY.prize.title,
@@ -157,6 +198,8 @@ export default function CustomizerModal({
         username: activeFolder,
         name: saved.name || payload.name,
         from: saved.from || payload.from,
+        birthDate:
+          saved.birthDate !== undefined ? saved.birthDate : payload.birthDate,
         age: saved.age !== undefined ? saved.age : payload.age,
         wishes: saved.wishes || payload.wishes,
         prize: saved.prize || payload.prize,
@@ -194,7 +237,8 @@ export default function CustomizerModal({
       username: activeFolder,
       name,
       from,
-      age: age === "" ? null : parseInt(age, 10),
+      birthDate,
+      age: bdayStats ? bdayStats.age : age === "" ? null : parseInt(age, 10),
       prize: { title: prizeTitle, text: prizeText },
     };
     const shareUrl = generateShareUrl(currentData);
@@ -255,25 +299,37 @@ export default function CustomizerModal({
                 />
               </div>
 
+              <div className="form-group">
+                <label htmlFor="c-name">Birthday Person's Name</label>
+                <input
+                  id="c-name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Maya"
+                  required
+                  disabled={isSaving}
+                />
+              </div>
+
               <div className="form-row two-cols">
                 <div className="form-group">
-                  <label htmlFor="c-name">Birthday Person's Name</label>
+                  <label htmlFor="c-birthdate">Birthday Date (Date Picker)</label>
                   <input
-                    id="c-name"
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Maya"
-                    required
+                    id="c-birthdate"
+                    type="date"
+                    max={todayIso}
+                    value={birthDate}
+                    onChange={handleBirthDateChange}
                     disabled={isSaving}
                   />
                 </div>
                 <div className="form-group">
-                  <label htmlFor="c-age">Age (optional)</label>
+                  <label htmlFor="c-age">Age (auto-calculated or edit)</label>
                   <input
                     id="c-age"
                     type="number"
-                    min="1"
+                    min="0"
                     max="150"
                     value={age}
                     onChange={(e) => setAge(e.target.value)}
@@ -282,6 +338,27 @@ export default function CustomizerModal({
                   />
                 </div>
               </div>
+
+              {(bdayStats || fallbackDays != null) && (
+                <div className="customizer-date-stats" role="status">
+                  {bdayStats ? (
+                    <>
+                      <span>🎂 <strong>{bdayStats.formattedDate}</strong></span>
+                      <span>· Age: <strong>{bdayStats.age}</strong></span>
+                      <span>· <strong>{bdayStats.daysLived.toLocaleString()}</strong> days so far</span>
+                      <span>
+                        · {bdayStats.isBirthdayToday
+                          ? "🎉 Happy Birthday Today!"
+                          : `⏳ ${bdayStats.daysUntilNext} day${bdayStats.daysUntilNext === 1 ? "" : "s"} to next bday`}
+                      </span>
+                    </>
+                  ) : (
+                    <span>
+                      ✨ Approx. <strong>{fallbackDays.toLocaleString()}</strong> days so far (pick a Birthday Date for exact days)
+                    </span>
+                  )}
+                </div>
+              )}
 
               <div className="form-group">
                 <label htmlFor="c-from">From (Your Name / Relationship)</label>

@@ -3,6 +3,7 @@ export const DEFAULT_BIRTHDAY = {
   name: "Superstar",
   from: "your biggest fan",
   age: 25,
+  birthDate: "",
   wishes: ["Joy", "Big laughs", "Adventure", "Good friends", "Long naps", "More cake"],
   photos: [
     { src: "", caption: "The morning that started it all" },
@@ -17,7 +18,7 @@ export const DEFAULT_BIRTHDAY = {
   arrow: {
     title: "One shot. One heart.",
     hit: "Right in the heart.",
-    line: "That's exactly what you did to me.",
+    line: "Instant emotional damage—pretty much what happened the day I saw you 🙄🏹😂",
   },
   letter: [
     "Happy birthday to my favourite person.",
@@ -35,13 +36,93 @@ export const DEFAULT_BIRTHDAY = {
   videoTitle: "A Special Video For You",
 };
 
+/**
+ * Parse a YYYY-MM-DD birth date string into year, month, day, and UTC midnight ms.
+ */
+export function parseBirthDate(birthDateStr) {
+  if (!birthDateStr || typeof birthDateStr !== "string") return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthDateStr.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (
+    d.getUTCFullYear() !== year ||
+    d.getUTCMonth() !== month - 1 ||
+    d.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return { year, month, day, utcMs: d.getTime() };
+}
+
+/**
+ * Calculate completed age, exact days lived so far, formatted date,
+ * and countdown days until the next birthday from a YYYY-MM-DD string.
+ */
+export function calculateBirthdayStats(birthDateStr, nowDate = new Date()) {
+  const parsed = parseBirthDate(birthDateStr);
+  if (!parsed) return null;
+
+  const curYear = nowDate.getFullYear();
+  const curMonth = nowDate.getMonth() + 1;
+  const curDay = nowDate.getDate();
+  const todayUtcMs = Date.UTC(curYear, curMonth - 1, curDay);
+
+  if (parsed.utcMs > todayUtcMs) {
+    return null;
+  }
+
+  let age = curYear - parsed.year;
+  if (
+    curMonth < parsed.month ||
+    (curMonth === parsed.month && curDay < parsed.day)
+  ) {
+    age -= 1;
+  }
+
+  const daysLived = Math.max(0, Math.round((todayUtcMs - parsed.utcMs) / 86400000));
+
+  const getBirthdayUtcForYear = (yr) => {
+    const utc = Date.UTC(yr, parsed.month - 1, parsed.day);
+    if (parsed.month === 2 && parsed.day === 29 && new Date(utc).getUTCMonth() !== 1) {
+      return Date.UTC(yr, 2, 1);
+    }
+    return utc;
+  };
+
+  let nextBdayUtcMs = getBirthdayUtcForYear(curYear);
+  if (nextBdayUtcMs < todayUtcMs) {
+    nextBdayUtcMs = getBirthdayUtcForYear(curYear + 1);
+  }
+  const daysUntilNext = Math.round((nextBdayUtcMs - todayUtcMs) / 86400000);
+  const isBirthdayToday = daysUntilNext === 0;
+
+  const formattedDate = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(parsed.utcMs));
+
+  return {
+    age,
+    daysLived,
+    daysUntilNext,
+    isBirthdayToday,
+    formattedDate,
+    birthDate: `${String(parsed.year).padStart(4, "0")}-${String(parsed.month).padStart(2, "0")}-${String(parsed.day).padStart(2, "0")}`,
+  };
+}
+
 const STORAGE_KEY = "birthday_webapp_custom_data_v1";
 
 export function loadBirthdayData() {
   if (typeof window === "undefined") return DEFAULT_BIRTHDAY;
 
   try {
-    // Check URL parameters first: ?user=...&name=...&from=...&age=...
+    // Check URL parameters first: ?user=...&name=...&from=...&age=...&dob=...
     const params = new URLSearchParams(window.location.search);
     const urlData = {};
     if (params.has("user") || params.has("username")) {
@@ -49,6 +130,14 @@ export function loadBirthdayData() {
     }
     if (params.has("name")) urlData.name = params.get("name");
     if (params.has("from")) urlData.from = params.get("from");
+    if (params.has("dob") || params.has("birthDate")) {
+      const rawDob = params.get("dob") || params.get("birthDate") || "";
+      const stats = calculateBirthdayStats(rawDob);
+      if (stats) {
+        urlData.birthDate = stats.birthDate;
+        urlData.age = stats.age;
+      }
+    }
     if (params.has("age")) {
       const parsedAge = parseInt(params.get("age"), 10);
       urlData.age = isNaN(parsedAge) ? null : parsedAge;
@@ -73,7 +162,14 @@ export function loadBirthdayData() {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
-      return { ...DEFAULT_BIRTHDAY, ...parsed };
+      const merged = { ...DEFAULT_BIRTHDAY, ...parsed };
+      if (
+        merged.arrow?.line === "That's exactly what you did to me." ||
+        merged.arrow?.line === "That's exactly what you did to me when i saw u ."
+      ) {
+        merged.arrow = DEFAULT_BIRTHDAY.arrow;
+      }
+      return merged;
     }
   } catch (err) {
     console.warn("Could not load custom birthday data:", err);
@@ -97,6 +193,11 @@ export function generateShareUrl(data) {
   }
   url.searchParams.set("name", data.name || "");
   url.searchParams.set("from", data.from || "");
+  if (data.birthDate) {
+    url.searchParams.set("dob", data.birthDate);
+  } else {
+    url.searchParams.delete("dob");
+  }
   if (data.age != null) {
     url.searchParams.set("age", data.age.toString());
   } else {

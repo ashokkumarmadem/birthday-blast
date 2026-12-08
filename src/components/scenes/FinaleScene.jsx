@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { DEFAULT_BIRTHDAY } from "../../config/birthdayData";
+import { DEFAULT_BIRTHDAY, calculateBirthdayStats } from "../../config/birthdayData";
 import { playSong, pop, tapChime, sparkleChime } from "../../utils/audio";
 import { firework, confettiCannon, burst } from "../../utils/fx";
 
@@ -40,10 +40,13 @@ export default function FinaleScene({ hidden, ref, birthdayData = DEFAULT_BIRTHD
     burst(window.innerWidth / 2, window.innerHeight * 0.5, 70, 12);
   };
 
+  const bdayStats = calculateBirthdayStats(birthdayData.birthDate);
+  const displayAge = bdayStats ? bdayStats.age : birthdayData.age;
+
   const levelText =
-    birthdayData.age == null
+    displayAge == null
       ? "✨ New Year of Magic Unlocked ✨"
-      : `🌟 Level ${birthdayData.age} Unlocked 🌟`;
+      : `🌟 Level ${displayAge} Unlocked 🌟`;
 
   return (
     <section
