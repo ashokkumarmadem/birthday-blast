@@ -294,13 +294,14 @@ app.patch(
   })
 );
 
-// Book settings (pageCount)
+// Book settings (pageCount, showText)
 app.put(
   "/api/books/:username/book-settings",
   asyncHandler(async (req, res) => {
     const result = await saveBookSettings({
       rawUsername: req.params.username,
       pageCount: req.body?.pageCount,
+      showText: req.body?.showText,
     });
     res.json(result);
   })

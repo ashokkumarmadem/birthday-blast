@@ -650,6 +650,7 @@ export async function listUserImages(rawUsername, baseUrl = "") {
       folder: prefix,
       storage: mode,
       pageCount: metadata.bookPageCount ?? null,
+      showText: metadata.bookShowText !== false,
       images,
     };
   }
@@ -685,6 +686,7 @@ export async function listUserImages(rawUsername, baseUrl = "") {
     folder: `uploads/${bookKey}/`,
     storage: mode,
     pageCount: metadata.bookPageCount ?? null,
+    showText: metadata.bookShowText !== false,
     images,
   };
 }
@@ -1164,27 +1166,38 @@ export async function saveUserPersonalize({ rawUsername, data }) {
 // Book Settings (pageCount) & Arrow Heart Hit Media (image + audio)
 // ---------------------------------------------------------------------------
 
-export async function saveBookSettings({ rawUsername, pageCount }) {
+export async function saveBookSettings({ rawUsername, pageCount, showText }) {
   const ctx = await resolveBookContext(rawUsername);
   const mode = ctx.mode;
   const bookKey = ctx.bookKey || ctx.inputUsername;
   const metadata = ctx.metadata || (await readBookMetadata(mode, bookKey));
 
-  const parsed = Number.parseInt(pageCount, 10);
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
-    throw new HttpError(400, "Page count must be between 1 and 50.");
-  }
-
-  await writeBookMetadata(mode, bookKey, {
+  const nextMeta = {
     ...(metadata || {}),
     bookKey,
-    bookPageCount: parsed,
-  });
+  };
+
+  let resolvedPageCount = metadata?.bookPageCount ?? 18;
+  if (pageCount !== undefined && pageCount !== null) {
+    const parsed = Number.parseInt(pageCount, 10);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+      throw new HttpError(400, "Page count must be between 1 and 50.");
+    }
+    nextMeta.bookPageCount = parsed;
+    resolvedPageCount = parsed;
+  }
+
+  if (typeof showText === "boolean") {
+    nextMeta.bookShowText = showText;
+  }
+
+  await writeBookMetadata(mode, bookKey, nextMeta);
 
   return {
     username: ctx.inputUsername,
     bookKey,
-    pageCount: parsed,
+    pageCount: resolvedPageCount,
+    showText: nextMeta.bookShowText !== false,
   };
 }
 

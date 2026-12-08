@@ -1665,6 +1665,34 @@ h1 {
   font-weight: 700;
 }
 
+.book-user-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: var(--cream);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.2s;
+}
+
+.book-user-check:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.book-user-check input[type="checkbox"] {
+  accent-color: #ff4d8d;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  cursor: pointer;
+}
+
 .book-pages-input {
   width: 54px;
   padding: 3px 8px;

@@ -208,14 +208,18 @@ export async function saveUserPersonalize(username, data) {
   return parseJsonResponse(res);
 }
 
-export async function saveBookSettings(username, pageCount) {
+export async function saveBookSettings(username, pageCount, showText) {
   const clean = normalizeUsername(username);
+  const body = { pageCount };
+  if (typeof showText === "boolean") {
+    body.showText = showText;
+  }
   const res = await fetch(
     `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/book-settings`,
     {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pageCount }),
+      body: JSON.stringify(body),
     }
   );
   return parseJsonResponse(res);

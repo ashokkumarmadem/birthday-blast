@@ -14,7 +14,7 @@ import {
 import { pageFlipSound, pop, getDummyBookAudioUrl } from "../../utils/audio";
 import { burst } from "../../utils/fx";
 
-const RANDOM_BOOK_CAPTIONS = [
+const LEGACY_BOOK_CAPTIONS = new Set([
   "The start of an unforgettable journey",
   "Laughter, magic, and sweet moments",
   "Adventures in our favourite places",
@@ -35,6 +35,29 @@ const RANDOM_BOOK_CAPTIONS = [
   "A little piece of our favourite day",
   "Nothing beats memories made together",
   "Forever grateful for days like this",
+]);
+
+const RANDOM_BOOK_CAPTIONS = [
+  "Always bringing good vibes & real smiles 😊✨",
+  "A true friend who turns ordinary days into gold 🌟🙌",
+  "Grateful for your kindness and steady support 🙏💛",
+  "Nobody brings everyone together quite like you 🎉🤝",
+  "Good times, real talks, and unforgettable laughs 😄☕",
+  "Respect for the hustle and the big heart behind it 💪✨",
+  "Every hangout is brighter with your energy around 🔥🎈",
+  "A rare soul who always keeps it 100% genuine 💯🌻",
+  "Cheers to inside jokes that never get old 😂🥂",
+  "Thankful for every mile, memory & milestone together 🌍📸",
+  "You make everyone around you feel truly valued 🤗💫",
+  "Here's to loyalty, laughter, and lifelong friendship 🤜🤛⭐",
+  "Moments worth celebrating again and again 🎊🌈",
+  "Your positivity lights up every room you walk into ☀️😄",
+  "Always proud of the incredible person you are 🏆👏",
+  "Real friendship captured in a single frame 📷💙",
+  "Still smiling every time this memory pops up 😊🎞️",
+  "One of the most thoughtful, dependable friends around 🙌💎",
+  "Wishing you a path full of wins, peace & joy 🚀🍀",
+  "Here's to many more epic chapters & great company 📖🎂",
 ];
 
 const DUMMY_PHOTO_POOL = [
@@ -67,9 +90,13 @@ function buildAlbumPages(count, savedImages = [], captionDeck = RANDOM_BOOK_CAPT
   return Array.from({ length: safeCount }, (_, idx) => {
     const saved = byIndex.get(idx);
     const randomCaption = captionDeck[idx % captionDeck.length];
+    const customCaption =
+      saved?.caption && !LEGACY_BOOK_CAPTIONS.has(saved.caption)
+        ? saved.caption
+        : "";
     return {
       src: saved?.url || DUMMY_PHOTO_POOL[idx % DUMMY_PHOTO_POOL.length],
-      caption: saved?.caption || randomCaption,
+      caption: customCaption || randomCaption,
     };
   });
 }
@@ -96,7 +123,7 @@ const BookCover = React.forwardRef(({ title, subtitle, isBack, name }, ref) => {
           <h2 className="cover-title">{title}</h2>
           {name && <div className="cover-name">{name}</div>}
           {subtitle && <p className="cover-subtitle">{subtitle}</p>}
-          <div className="cover-badge">{isBack ? "Forever & Always" : "Special Edition"}</div>
+          <div className="cover-badge">{isBack ? "Cheers to Friendship 🥂" : "Friendship Edition ✨"}</div>
           <div className="cover-spine-hint">
             {isBack ? "✨ Relive memories anytime" : "📖 Grab corner or click to open"}
           </div>
@@ -126,7 +153,7 @@ const BookNotePage = React.forwardRef(({ title, text, quote, pageNum, isLeft }, 
 BookNotePage.displayName = "BookNotePage";
 
 // Interior Photo Page with authentic Polaroid frame and photo corner mounts
-const BookPhotoPage = React.forwardRef(({ photo, caption, pageNum, isLeft, onUploadClick, photoIndex, canEdit }, ref) => {
+const BookPhotoPage = React.forwardRef(({ photo, caption, pageNum, isLeft, onUploadClick, photoIndex, canEdit, showText = true }, ref) => {
   return (
     <div className={`book-page book-photo-page ${isLeft ? "page-left" : "page-right"}`} ref={ref}>
       <div className="page-inner">
@@ -154,9 +181,11 @@ const BookPhotoPage = React.forwardRef(({ photo, caption, pageNum, isLeft, onUpl
             </button>
           )}
         </div>
-        <div className="page-caption-box">
-          <p className="page-caption">{caption}</p>
-        </div>
+        {showText && (
+          <div className="page-caption-box">
+            <p className="page-caption">{caption}</p>
+          </div>
+        )}
         <div className="page-footer">
           <span className="page-num">{pageNum}</span>
         </div>
@@ -207,6 +236,7 @@ export default function MemoriesScene({
   const [statusMessage, setStatusMessage] = useState("");
   const [isSyncing, setIsSyncing] = useState(false);
   const [pageCountInput, setPageCountInput] = useState(18);
+  const [showText, setShowText] = useState(true);
   const [pendingAudioFile, setPendingAudioFile] = useState(null);
   const [savedImages, setSavedImages] = useState([]);
   const [captionDeck] = useState(() => buildShuffledCaptions());
@@ -257,6 +287,7 @@ export default function MemoriesScene({
         const merged = buildAlbumPages(resolvedCount, remoteImages, captionDeck);
         setSavedImages(remoteImages);
         setPageCountInput(resolvedCount);
+        setShowText(imgData.showText !== undefined ? Boolean(imgData.showText) : true);
         setPhotosList(merged);
         onUpdatePhotosRef.current?.(merged);
         setAudioTrack((audioData.audio || [])[0] || null);
@@ -416,6 +447,19 @@ export default function MemoriesScene({
     setStatusMessage(`Selected audio: ${file.name} (click Save Book)`);
   };
 
+  const handleToggleShowText = async (e) => {
+    const nextShowText = e.target.checked;
+    setShowText(nextShowText);
+    if (!isAdmin) return;
+    setStatusMessage(nextShowText ? "Showing book text..." : "Hiding book text...");
+    try {
+      await saveBookSettings(activeUsername, undefined, nextShowText);
+      setStatusMessage(nextShowText ? "Book text enabled" : "Book text hidden");
+    } catch (err) {
+      setStatusMessage(err.message || "Could not update text setting");
+    }
+  };
+
   const handleBookFormSubmit = async (e) => {
     e.preventDefault();
     if (!isAdmin) return;
@@ -424,7 +468,7 @@ export default function MemoriesScene({
     setIsSyncing(true);
     setStatusMessage("Saving book setup...");
     try {
-      await saveBookSettings(activeUsername, cleanCount);
+      await saveBookSettings(activeUsername, cleanCount, showText);
 
       if (pendingAudioFile) {
         setStatusMessage(`Uploading audio ${pendingAudioFile.name}...`);
@@ -590,6 +634,16 @@ export default function MemoriesScene({
                   disabled={isSyncing}
                 />
               </label>
+              <label htmlFor="book-show-text" className="book-user-check">
+                <input
+                  id="book-show-text"
+                  type="checkbox"
+                  checked={showText}
+                  onChange={handleToggleShowText}
+                  disabled={isSyncing}
+                />
+                <span>Show Text</span>
+              </label>
               <button
                 type="button"
                 className="book-user-btn"
@@ -696,15 +750,15 @@ export default function MemoriesScene({
               <BookCover
                 title="Book of Memories"
                 name={birthdayName || BIRTHDAY.name}
-                subtitle="Captured moments & timeless laughs"
+                subtitle="A friendly tribute & unforgettable moments ✨"
                 isBack={false}
               />
 
               {/* Page 1: Intro Dedication (Left) */}
               <BookNotePage
-                title={`Dear ${birthdayName || BIRTHDAY.name},`}
-                text="Some moments are so special they deserve their own chapter. Here is a little glimpse into our favourite memories together."
-                quote="The best thing about memories is making them with you."
+                title={`To ${birthdayName || BIRTHDAY.name} 🌟`}
+                text="Some people make every day brighter just by being themselves. This book is a small tribute to your kindness, good energy, and the unforgettable memories we've shared. 🙌"
+                quote="Real friends turn ordinary moments into stories worth keeping forever. ✨"
                 pageNum={1}
                 isLeft={true}
               />
@@ -723,24 +777,25 @@ export default function MemoriesScene({
                     canEdit={isAdmin}
                     onUploadClick={handleUploadClick}
                     photoIndex={idx}
+                    showText={showText}
                   />
                 );
               })}
 
               {/* Outro Dedication Page (Right) */}
               <BookNotePage
-                title="To Many More..."
-                text="Here's to celebrating another wonderful year of you. May this year be filled with even bigger adventures and endless smiles."
-                quote="May your year ahead be as bright as your smile."
+                title="Cheers to You! 🥂"
+                text="Thank you for being someone everyone can laugh with, count on, and appreciate. Wishing you a year packed with bold wins, peace, and endless smiles! 🚀"
+                quote="Here's to a wonderful friend — may the best chapters still be ahead! 🎉"
                 pageNum={photosList.length + 2}
                 isLeft={false}
               />
 
               {/* Page Last: Hardcover Back (Left) */}
               <BookCover
-                title="Happy Birthday!"
+                title="Happy Birthday! 🎂"
                 name={birthdayName || BIRTHDAY.name}
-                subtitle="With all my love & gratitude"
+                subtitle="With sincere gratitude & best wishes 🙏✨"
                 isBack={true}
               />
             </HTMLFlipBook>
