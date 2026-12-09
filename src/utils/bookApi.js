@@ -30,14 +30,15 @@ async function parseJsonResponse(res) {
 }
 
 export async function listUsers() {
-  const res = await fetch(`${RAW_API_URL}/api/users`);
+  const res = await fetch(`${RAW_API_URL}/api/users`, { cache: "no-store" });
   return parseJsonResponse(res);
 }
 
 export async function checkUserExists(username) {
   const clean = normalizeUsername(username);
   const res = await fetch(
-    `${RAW_API_URL}/api/users/${encodeURIComponent(clean)}`
+    `${RAW_API_URL}/api/users/${encodeURIComponent(clean)}`,
+    { cache: "no-store" }
   );
   return parseJsonResponse(res);
 }

@@ -598,6 +598,20 @@ export default function App() {
       <UsersManageScreen
         hasActiveAdmin={verifiedUser?.role === "admin"}
         onOpenUserBook={handleUserAuthenticated}
+        onUserUpdated={(updatedRecord) => {
+          if (verifiedUser && updatedRecord?.bookKey === verifiedUser.bookKey) {
+            setVerifiedUser((prev) => ({
+              ...prev,
+              username:
+                prev.role === "admin"
+                  ? updatedRecord.adminUsername || prev.username
+                  : updatedRecord.normalUsername || prev.username,
+              adminUsername: updatedRecord.adminUsername,
+              normalUsername: updatedRecord.normalUsername,
+              name: updatedRecord.name || prev.name,
+            }));
+          }
+        }}
         onNavigateCreateUser={() => navigate(CREATE_USER_ROUTE)}
         onNavigateHome={() =>
           navigate("/home", {

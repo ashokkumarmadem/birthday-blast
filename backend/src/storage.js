@@ -409,16 +409,59 @@ export async function listUsers() {
 }
 
 export async function checkUser(rawUsername) {
-  const ctx = await resolveBookContext(rawUsername);
-  if (!ctx.bookKey) {
+  const mode = assertStorageReady();
+  const inputUsername = parseUsername(rawUsername);
+
+  const matchCredentialRole = (meta, bookKey) => {
+    const hasExplicitCreds = Boolean(meta?.adminUsername || meta?.normalUsername);
+    if (hasExplicitCreds) {
+      if (meta?.adminUsername === inputUsername) return "admin";
+      if (meta?.normalUsername === inputUsername) return "user";
+      return null;
+    }
+    return bookKey === inputUsername ? "user" : null;
+  };
+
+  let bookKey = null;
+  let role = null;
+  let metadata = null;
+
+  const ctx = await resolveBookContext(inputUsername);
+  if (ctx.bookKey && ctx.metadata) {
+    const matched = matchCredentialRole(ctx.metadata, ctx.bookKey);
+    if (matched) {
+      bookKey = ctx.bookKey;
+      role = matched;
+      metadata = ctx.metadata;
+    }
+  }
+
+  // Fallback: scan existing user records in case a pointer file is missing or stale
+  if (!bookKey) {
+    const { records } = await listUsers();
+    const record = records.find(
+      (r) =>
+        r.adminUsername === inputUsername ||
+        r.normalUsername === inputUsername ||
+        (!r.adminUsername && !r.normalUsername && r.bookKey === inputUsername)
+    );
+    if (record) {
+      bookKey = record.bookKey;
+      metadata = await readBookMetadata(mode, bookKey);
+      role = matchCredentialRole(metadata, bookKey) ||
+        (record.adminUsername === inputUsername ? "admin" : "user");
+      await writePointer(mode, inputUsername, { bookKey, role }).catch(() => {});
+    }
+  }
+
+  if (!bookKey) {
     return {
       exists: false,
-      username: ctx.inputUsername,
-      storage: ctx.mode,
+      username: inputUsername,
+      storage: mode,
     };
   }
 
-  const { mode, bookKey, role, metadata } = ctx;
   let imageCount = 0;
   let audioCount = 0;
 
@@ -435,13 +478,13 @@ export async function checkUser(rawUsername) {
 
   return {
     exists: true,
-    username: ctx.inputUsername,
+    username: inputUsername,
     role,
     bookKey,
     folder: mode === "vercel-blob" ? getUserBlobPrefix(bookKey) : `uploads/${bookKey}/`,
     storage: mode,
     user: {
-      username: ctx.inputUsername,
+      username: inputUsername,
       role,
       bookKey,
       adminUsername: metadata?.adminUsername || "",
@@ -473,7 +516,18 @@ export async function createUser({ rawAdminUsername, rawNormalUsername, name }) 
     "normal username"
   );
 
-  const bookKey = normalUsername;
+  // Prevent accidentally reusing a folder occupied by a renamed user
+  let bookKey = normalUsername;
+  const candidateMeta = await readBookMetadata(mode, bookKey);
+  if (
+    candidateMeta &&
+    (candidateMeta.adminUsername || candidateMeta.normalUsername) &&
+    candidateMeta.normalUsername !== normalUsername &&
+    candidateMeta.adminUsername !== adminUsername
+  ) {
+    bookKey = `${normalUsername}-${Date.now().toString(36).slice(-4)}`;
+  }
+
   const existingMeta = await readBookMetadata(mode, bookKey);
   const cleanName = String(name || "").trim().slice(0, 60) || normalUsername;
   const createdAt = existingMeta?.createdAt || new Date().toISOString();
@@ -516,8 +570,32 @@ export async function createUser({ rawAdminUsername, rawNormalUsername, name }) 
   };
 }
 
+async function resolveBookTargetContext(rawTarget) {
+  const mode = assertStorageReady();
+  const target = parseUsername(rawTarget);
+  if (mode === "vercel-blob") {
+    const blobs = await listAllBlobsWithPrefix(getUserBlobPrefix(target));
+    if (blobs.length > 0) {
+      const metadata = await readBookMetadata(mode, target, blobs);
+      if (metadata && (metadata.bookKey === target || metadata.adminUsername || metadata.normalUsername)) {
+        return { mode, inputUsername: target, bookKey: target, role: "admin", metadata };
+      }
+    }
+  } else {
+    const dir = getUserLocalDir(target);
+    const st = await fs.stat(dir).catch(() => null);
+    if (st?.isDirectory()) {
+      const metadata = await readBookMetadata(mode, target);
+      if (metadata && (metadata.bookKey === target || metadata.adminUsername || metadata.normalUsername)) {
+        return { mode, inputUsername: target, bookKey: target, role: "admin", metadata };
+      }
+    }
+  }
+  return resolveBookContext(rawTarget);
+}
+
 export async function updateUser({ rawTargetUsername, rawAdminUsername, rawNormalUsername, name }) {
-  const ctx = await resolveBookContext(rawTargetUsername);
+  const ctx = await resolveBookTargetContext(rawTargetUsername);
   if (!ctx.bookKey || !ctx.metadata) {
     throw new HttpError(404, `User '@${ctx.inputUsername}' not found.`);
   }
@@ -538,6 +616,25 @@ export async function updateUser({ rawTargetUsername, rawAdminUsername, rawNorma
 
   if (!nextAdmin) {
     throw new HttpError(400, "Admin username is required.");
+  }
+
+  // Prevent assigning an admin or normal username already owned by a different book
+  const { records } = await listUsers();
+  const conflictingAdmin = records.find(
+    (r) =>
+      r.bookKey !== bookKey &&
+      (r.adminUsername === nextAdmin || r.normalUsername === nextAdmin)
+  );
+  if (conflictingAdmin) {
+    throw new HttpError(409, `Username '@${nextAdmin}' is already assigned to another book.`);
+  }
+  const conflictingNormal = records.find(
+    (r) =>
+      r.bookKey !== bookKey &&
+      (r.adminUsername === nextNormal || r.normalUsername === nextNormal)
+  );
+  if (conflictingNormal) {
+    throw new HttpError(409, `Username '@${nextNormal}' is already assigned to another book.`);
   }
 
   // Remove old pointers if changed
@@ -577,7 +674,7 @@ export async function updateUser({ rawTargetUsername, rawAdminUsername, rawNorma
 }
 
 export async function deleteUser(rawTargetUsername) {
-  const ctx = await resolveBookContext(rawTargetUsername);
+  const ctx = await resolveBookTargetContext(rawTargetUsername);
   if (!ctx.bookKey) {
     throw new HttpError(404, `User '@${ctx.inputUsername}' not found.`);
   }

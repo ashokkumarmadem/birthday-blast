@@ -255,18 +255,29 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
     rafRef.current = requestAnimationFrame(tick);
   };
 
-  /* ---------- camera + mic (optional, asked for after the candles are lit) ---------- */
-  const enableCam = async () => {
+  /* ---------- camera + mic (optional, auto-starts if permissions are already granted) ---------- */
+  const enableCam = async ({ allowVideo = true, allowAudio = true } = {}) => {
     if (camState === "asking" || camState === "on") return;
     const token = ++camTokenRef.current;
     setCamState("asking");
     let stream = null;
-    const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+    const audio = allowAudio
+      ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+      : false;
     const md = navigator.mediaDevices;
     if (md?.getUserMedia) {
-      try {
-        stream = await md.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 } }, audio });
-      } catch {
+      if (allowVideo) {
+        try {
+          stream = await md.getUserMedia({
+            video: { facingMode: "user", width: { ideal: 640 } },
+            audio,
+          });
+        } catch {
+          if (allowAudio) {
+            try { stream = await md.getUserMedia({ audio }); } catch { stream = null; }
+          }
+        }
+      } else if (allowAudio) {
         try { stream = await md.getUserMedia({ audio }); } catch { stream = null; }
       }
     }
@@ -290,12 +301,14 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
       }
     }
     if (!stream) {
+      try { localStorage.removeItem("birthday_media_granted"); } catch {}
       setNotice(window.isSecureContext
         ? "Camera access was blocked. Tap the flames to blow them out."
         : "The camera needs an https link. Tap the flames to blow them out.");
       setCamState("denied");
       return;
     }
+    try { localStorage.setItem("birthday_media_granted", "1"); } catch {}
     streamRef.current = stream;
     setHasCam(cam);
     setHasMic(mic);
@@ -303,6 +316,48 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
     setCamState("on");
     runLoop(); // restart so the loop picks up the microphone
   };
+
+  // If camera or microphone permissions were already granted earlier, connect automatically without asking again
+  useEffect(() => {
+    if (hidden || phase === "done" || camState !== "prompt") return;
+    let cancelled = false;
+
+    const autoConnectIfGranted = async () => {
+      if (!navigator.mediaDevices?.getUserMedia) return;
+      try {
+        const [camPerm, micPerm] = await Promise.all([
+          navigator.permissions?.query({ name: "camera" }).catch(() => null),
+          navigator.permissions?.query({ name: "microphone" }).catch(() => null),
+        ]);
+        if (cancelled) return;
+
+        let camGranted = camPerm?.state === "granted";
+        let micGranted = micPerm?.state === "granted";
+
+        if (!camGranted && !micGranted) {
+          const remembered = localStorage.getItem("birthday_media_granted") === "1";
+          if (remembered && navigator.mediaDevices.enumerateDevices) {
+            const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+            if (cancelled) return;
+            camGranted = devices.some((d) => d.kind === "videoinput" && Boolean(d.label));
+            micGranted = devices.some((d) => d.kind === "audioinput" && Boolean(d.label));
+          }
+        }
+
+        if (camGranted || micGranted) {
+          enableCam({ allowVideo: camGranted, allowAudio: micGranted });
+        }
+      } catch {
+        // Ignore Permissions API errors and let user click Allow camera manually
+      }
+    };
+
+    autoConnectIfGranted();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hidden, phase, camState]);
 
   // Light the candles as soon as the scene opens.
   useEffect(() => {
@@ -585,7 +640,7 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
                 <strong>Give camera access to see the real-time effect</strong>
                 <span>See yourself live and blow the candles out with your breath</span>
               </p>
-              <button className="cam-ask-btn" onClick={enableCam} disabled={camState === "asking"}>
+              <button className="cam-ask-btn" onClick={() => enableCam()} disabled={camState === "asking"}>
                 {camState === "asking" ? "Waiting…" : "Allow camera"}
               </button>
             </div>

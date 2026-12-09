@@ -10,6 +10,7 @@ import { tapChime, pop } from "../utils/audio";
 
 export default function UsersManageScreen({
   onOpenUserBook,
+  onUserUpdated,
   onNavigateCreateUser,
   onNavigateHome,
   onNavigateEntry,
@@ -63,11 +64,14 @@ export default function UsersManageScreen({
     setBusyKey(rec.bookKey);
     setError("");
     try {
-      await updateUserAccount(rec.bookKey, {
+      const res = await updateUserAccount(rec.bookKey, {
         adminUsername: cleanAdmin,
         normalUsername: cleanNormal,
         name: editName,
       });
+      if (res?.user) {
+        onUserUpdated?.(res.user);
+      }
       pop();
       setEditingKey(null);
       await refreshUsers();
