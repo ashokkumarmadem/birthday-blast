@@ -45,6 +45,10 @@ import {
   createBookVideoClientToken,
   completeBookVideoUpload,
   deleteBookVideo,
+  listWishPhotos,
+  saveWishPhoto,
+  deleteWishPhoto,
+  getWishPhotosByShareId,
 } from "./storage.js";
 
 const app = express();
@@ -568,6 +572,51 @@ app.delete(
   "/api/books/:username/video",
   asyncHandler(async (req, res) => {
     const result = await deleteBookVideo(req.params.username);
+    res.json(result);
+  })
+);
+
+// Candle-blowing wish photos (capture, list, delete, and unique public share route)
+app.get(
+  "/api/books/:username/wish-photos",
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await listWishPhotos(req.params.username, baseUrl);
+    res.json(result);
+  })
+);
+
+app.post(
+  "/api/books/:username/wish-photos",
+  upload.single("image"),
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await saveWishPhoto({
+      rawUsername: req.params.username,
+      file: req.file,
+      captionInput: req.body?.caption,
+      baseUrl,
+    });
+    res.status(201).json(result);
+  })
+);
+
+app.delete(
+  "/api/books/:username/wish-photos/:filename",
+  asyncHandler(async (req, res) => {
+    const result = await deleteWishPhoto({
+      rawUsername: req.params.username,
+      filenameInput: req.params.filename,
+    });
+    res.json(result);
+  })
+);
+
+app.get(
+  "/api/wish-photos/share/:shareId",
+  asyncHandler(async (req, res) => {
+    const baseUrl = getRequestBaseUrl(req);
+    const result = await getWishPhotosByShareId(req.params.shareId, baseUrl);
     res.json(result);
   })
 );

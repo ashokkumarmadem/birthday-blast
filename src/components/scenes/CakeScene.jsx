@@ -1,6 +1,11 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { DEFAULT_BIRTHDAY, calculateBirthdayStats } from "../../config/birthdayData";
-import { puff, playSong, ignite, shutter } from "../../utils/audio";
+import {
+  normalizeUsername,
+  isValidUsername,
+  uploadWishPhoto,
+} from "../../utils/bookApi";
+import { puff, playSong, ignite, shutter, tapChime } from "../../utils/audio";
 import { smoke, rain, centre, burst, firework } from "../../utils/fx";
 
 const CANDLE_X = [116, 148, 180, 212, 244];
@@ -15,7 +20,16 @@ const drop = (x, y, w, h) =>
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
-export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY, onComplete, onToneChange }) {
+export default function CakeScene({
+  hidden,
+  ref,
+  username = "superstar",
+  birthdayData = DEFAULT_BIRTHDAY,
+  onComplete,
+  onToneChange,
+  onOpenWishRoute,
+}) {
+  const activeUsername = normalizeUsername(username || birthdayData?.username) || "superstar";
   // idle -> asking -> lighting -> lit -> done
   const [phase, setPhase] = useState("idle");
   const [litCount, setLitCount] = useState(0);
@@ -28,6 +42,9 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
   const camTokenRef = useRef(0);
   const [photo, setPhoto] = useState(null);
   const [flash, setFlash] = useState(false);
+  const [wishSaveStatus, setWishSaveStatus] = useState(""); // "" | "saving" | "saved" | "error"
+  const [wishSharePath, setWishSharePath] = useState("");
+  const [copiedWishLink, setCopiedWishLink] = useState(false);
 
   const candleRefs = useRef([]);
   const stageRef = useRef(null);
@@ -80,7 +97,33 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
     g.font = "40px Kalam, 'Segoe Print', cursive";
     g.textAlign = "center";
     g.fillText(`Wish made, ${birthdayData.name}!`, c.width / 2, ph + pad + 56);
-    return c.toDataURL("image/jpeg", 0.9);
+    return {
+      dataUrl: c.toDataURL("image/jpeg", 0.9),
+      toBlob: () =>
+        new Promise((resolve) =>
+          c.toBlob((blob) => resolve(blob), "image/jpeg", 0.9)
+        ),
+    };
+  };
+
+  const persistWishSnapshot = async (shot) => {
+    if (!shot || !isValidUsername(activeUsername)) return;
+    setWishSaveStatus("saving");
+    try {
+      const blob = await shot.toBlob();
+      if (!blob) throw new Error("Could not encode snapshot");
+      const res = await uploadWishPhoto(
+        activeUsername,
+        blob,
+        `Wish made, ${birthdayData.name}!`
+      );
+      if (res?.sharePath) {
+        setWishSharePath(res.sharePath);
+      }
+      setWishSaveStatus("saved");
+    } catch {
+      setWishSaveStatus("error");
+    }
   };
 
   const celebrate = () => {
@@ -96,8 +139,9 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
     if (shot) {
       shutter();
       setFlash(true);
-      setPhoto(shot);
+      setPhoto(shot.dataUrl);
       later(() => setFlash(false), 700);
+      persistWishSnapshot(shot);
     }
     stopMedia();
 
@@ -627,7 +671,40 @@ export default function CakeScene({ hidden, ref, birthdayData = DEFAULT_BIRTHDAY
             <figure className="polaroid">
               <img src={photo} alt={`Photo of the wish for ${birthdayData.name}`} />
               <figcaption>
-                <a href={photo} download="birthday-wish.jpg">Save the photo</a>
+                <div className="polaroid-links">
+                  <a href={photo} download="birthday-wish.jpg">Save the photo</a>
+                  {wishSaveStatus === "saving" && (
+                    <span className="polaroid-status">Saving...</span>
+                  )}
+                  {wishSharePath && (
+                    <>
+                      <button
+                        type="button"
+                        className="polaroid-mini-btn"
+                        onClick={() => {
+                          tapChime();
+                          onOpenWishRoute?.(wishSharePath);
+                        }}
+                      >
+                        📸 View All
+                      </button>
+                      <button
+                        type="button"
+                        className="polaroid-mini-btn"
+                        onClick={() => {
+                          tapChime();
+                          const fullUrl = `${window.location.origin}${wishSharePath}`;
+                          navigator.clipboard.writeText(fullUrl).then(() => {
+                            setCopiedWishLink(true);
+                            setTimeout(() => setCopiedWishLink(false), 2500);
+                          });
+                        }}
+                      >
+                        {copiedWishLink ? "✓ Link Copied" : "🔗 Share Route"}
+                      </button>
+                    </>
+                  )}
+                </div>
               </figcaption>
             </figure>
           ) : isLit ? null : camState === "prompt" || camState === "asking" ? (

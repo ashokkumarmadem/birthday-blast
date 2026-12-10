@@ -20,6 +20,7 @@ import CustomizerModal from "./components/CustomizerModal";
 import EntryScreen from "./components/EntryScreen";
 import CreateUserScreen from "./components/CreateUserScreen";
 import UsersManageScreen from "./components/UsersManageScreen";
+import WishPhotosScreen from "./components/WishPhotosScreen";
 
 import IntroScene from "./components/scenes/IntroScene";
 import CakeScene from "./components/scenes/CakeScene";
@@ -35,6 +36,14 @@ import VideoScene from "./components/scenes/VideoScene";
 
 const CREATE_USER_ROUTE = "/admin/create-user";
 const MANAGE_USERS_ROUTE = "/admin/users";
+const WISHES_ROUTE_PREFIX = "/wishes/";
+
+function extractWishShareId(pathname) {
+  const clean = (pathname || "/").replace(/\/+$/, "") || "/";
+  if (!clean.startsWith(WISHES_ROUTE_PREFIX)) return "";
+  const slug = clean.slice(WISHES_ROUTE_PREFIX.length).trim();
+  return /^[a-z0-9_-]+$/i.test(slug) ? slug.toLowerCase() : "";
+}
 
 function normalizeRoute(pathname) {
   const clean = (pathname || "/").replace(/\/+$/, "") || "/";
@@ -44,6 +53,10 @@ function normalizeRoute(pathname) {
     clean === "/home"
   ) {
     return clean;
+  }
+  const wishShareId = extractWishShareId(clean);
+  if (wishShareId) {
+    return `${WISHES_ROUTE_PREFIX}${wishShareId}`;
   }
   return "/";
 }
@@ -67,6 +80,7 @@ function HomeExperience({
   setBirthdayData,
   verifiedUser,
   onNavigate,
+  onNavigateWishRoute,
 }) {
   const isAdmin = verifiedUser?.role === "admin";
   const bookFolderUser =
@@ -341,9 +355,11 @@ function HomeExperience({
         key={`cake-${resetKey}`}
         ref={(el) => (sceneRefs.current[1] = el)}
         hidden={currentIndex !== 1}
+        username={bookFolderUser}
         birthdayData={birthdayData}
         onComplete={() => markComplete("cake")}
         onToneChange={setCakeTone}
+        onOpenWishRoute={onNavigateWishRoute}
       />
       <GiftScene
         key={`gift-${resetKey}`}
@@ -598,6 +614,7 @@ export default function App() {
       <UsersManageScreen
         hasActiveAdmin={verifiedUser?.role === "admin"}
         onOpenUserBook={handleUserAuthenticated}
+        onOpenWishRoute={(sharePath) => navigate(sharePath)}
         onUserUpdated={(updatedRecord) => {
           if (verifiedUser && updatedRecord?.bookKey === verifiedUser.bookKey) {
             setVerifiedUser((prev) => ({
@@ -628,6 +645,32 @@ export default function App() {
     );
   }
 
+  if (route.startsWith(WISHES_ROUTE_PREFIX)) {
+    const shareId = extractWishShareId(route);
+    return (
+      <WishPhotosScreen
+        shareId={shareId}
+        canDelete={verifiedUser?.role === "admin"}
+        onOpenBook={(normalUsername) => {
+          navigate("/home", {
+            query: normalUsername ? { user: normalUsername } : {},
+            hash: "intro",
+          });
+        }}
+        onNavigateHomeOrEntry={() => {
+          if (verifiedUser?.username) {
+            navigate("/home", {
+              query: { user: verifiedUser.username },
+              hash: "cake",
+            });
+          } else {
+            navigate("/");
+          }
+        }}
+      />
+    );
+  }
+
   if (route === "/home") {
     if (checkingDirectHome) {
       return (
@@ -646,6 +689,7 @@ export default function App() {
         birthdayData={birthdayData}
         setBirthdayData={setBirthdayData}
         verifiedUser={verifiedUser}
+        onNavigateWishRoute={(sharePath) => navigate(sharePath)}
         onNavigate={(target) => {
           if (target === "/") {
             setVerifiedUser(null);

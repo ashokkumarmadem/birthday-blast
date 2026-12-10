@@ -535,3 +535,55 @@ export async function deleteBookVideo(username) {
   );
   return parseJsonResponse(res);
 }
+
+export async function fetchWishPhotos(username) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/wish-photos`,
+    { cache: "no-store" }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function uploadWishPhoto(username, blobOrFile, caption = "") {
+  const clean = normalizeUsername(username);
+  const file =
+    blobOrFile instanceof File
+      ? blobOrFile
+      : new File([blobOrFile], `wish-${Date.now()}.jpg`, {
+          type: blobOrFile?.type || "image/jpeg",
+        });
+  const formData = new FormData();
+  formData.append("image", file);
+  if (typeof caption === "string" && caption.trim()) {
+    formData.append("caption", caption.trim());
+  }
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/wish-photos`,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function deleteWishPhoto(username, filename) {
+  const clean = normalizeUsername(username);
+  const res = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/wish-photos/${encodeURIComponent(filename)}`,
+    {
+      method: "DELETE",
+    }
+  );
+  return parseJsonResponse(res);
+}
+
+export async function fetchWishPhotosByShareId(shareId) {
+  const clean = normalizeUsername(shareId);
+  const res = await fetch(
+    `${RAW_API_URL}/api/wish-photos/share/${encodeURIComponent(clean)}`,
+    { cache: "no-store" }
+  );
+  return parseJsonResponse(res);
+}

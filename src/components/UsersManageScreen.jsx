@@ -3,6 +3,7 @@ import {
   listUsers,
   updateUserAccount,
   deleteUserAccount,
+  fetchWishPhotos,
   normalizeUsername,
   isValidUsername,
 } from "../utils/bookApi";
@@ -10,6 +11,7 @@ import { tapChime, pop } from "../utils/audio";
 
 export default function UsersManageScreen({
   onOpenUserBook,
+  onOpenWishRoute,
   onUserUpdated,
   onNavigateCreateUser,
   onNavigateHome,
@@ -24,6 +26,7 @@ export default function UsersManageScreen({
   const [editNormal, setEditNormal] = useState("");
   const [editName, setEditName] = useState("");
   const [busyKey, setBusyKey] = useState("");
+  const [copiedWishKey, setCopiedWishKey] = useState("");
 
   const refreshUsers = useCallback(async () => {
     setLoading(true);
@@ -80,6 +83,43 @@ export default function UsersManageScreen({
     } finally {
       setBusyKey("");
     }
+  };
+
+  const handleWishRouteAction = async (rec, mode = "copy") => {
+    tapChime();
+    let sharePath = rec.wishShareId ? `/wishes/${rec.wishShareId}` : "";
+    if (!sharePath) {
+      setBusyKey(rec.bookKey);
+      try {
+        const res = await fetchWishPhotos(rec.bookKey);
+        sharePath = res?.sharePath || "";
+        if (res?.shareId) {
+          setRecords((prev) =>
+            prev.map((item) =>
+              item.bookKey === rec.bookKey
+                ? { ...item, wishShareId: res.shareId }
+                : item
+            )
+          );
+        }
+      } catch (err) {
+        setError(err?.message || "Could not get wish photo route.");
+      } finally {
+        setBusyKey("");
+      }
+    }
+    if (!sharePath) return;
+
+    if (mode === "open") {
+      onOpenWishRoute?.(sharePath);
+      return;
+    }
+
+    const fullUrl = `${window.location.origin}${sharePath}`;
+    navigator.clipboard.writeText(fullUrl).then(() => {
+      setCopiedWishKey(rec.bookKey);
+      setTimeout(() => setCopiedWishKey(""), 2500);
+    });
   };
 
   const handleDelete = async (rec) => {
@@ -254,6 +294,22 @@ export default function UsersManageScreen({
                             Open Book
                           </button>
                         )}
+                        <button
+                          type="button"
+                          className="manage-btn secondary"
+                          disabled={isBusy}
+                          onClick={() => handleWishRouteAction(rec, "open")}
+                        >
+                          📸 Wishes
+                        </button>
+                        <button
+                          type="button"
+                          className="manage-btn secondary"
+                          disabled={isBusy}
+                          onClick={() => handleWishRouteAction(rec, "copy")}
+                        >
+                          {copiedWishKey === rec.bookKey ? "✓ Copied!" : "🔗 Share Wishes"}
+                        </button>
                         <button
                           type="button"
                           className="manage-btn secondary"

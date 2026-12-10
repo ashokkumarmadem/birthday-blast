@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { put, list, del, copy } from "@vercel/blob";
 import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
@@ -372,6 +373,7 @@ export async function listUsers() {
           adminUsername: meta.adminUsername || "",
           normalUsername: meta.normalUsername || bookKey,
           name: meta.name || meta.normalUsername || bookKey,
+          wishShareId: meta.wishShareId || null,
           createdAt: meta.createdAt || null,
           updatedAt: meta.updatedAt || null,
           imageCount,
@@ -393,6 +395,7 @@ export async function listUsers() {
         adminUsername: meta.adminUsername || "",
         normalUsername: meta.normalUsername || bookKey,
         name: meta.name || meta.normalUsername || bookKey,
+        wishShareId: meta.wishShareId || null,
         createdAt: meta.createdAt || null,
         updatedAt: meta.updatedAt || null,
         imageCount,
@@ -531,6 +534,7 @@ export async function createUser({ rawAdminUsername, rawNormalUsername, name }) 
   const existingMeta = await readBookMetadata(mode, bookKey);
   const cleanName = String(name || "").trim().slice(0, 60) || normalUsername;
   const createdAt = existingMeta?.createdAt || new Date().toISOString();
+  const wishShareId = existingMeta?.wishShareId || generateWishShareId(bookKey);
 
   await writeBookMetadata(mode, bookKey, {
     ...(existingMeta || {}),
@@ -538,10 +542,13 @@ export async function createUser({ rawAdminUsername, rawNormalUsername, name }) 
     adminUsername,
     normalUsername,
     name: cleanName,
+    wishShareId,
     createdAt,
     captions: existingMeta?.captions || {},
     audioMeta: existingMeta?.audioMeta || {},
   });
+
+  await writeWishSharePointer(mode, wishShareId, { bookKey, shareId: wishShareId });
 
   if (adminUsername === normalUsername) {
     await writePointer(mode, adminUsername, { bookKey, role: "admin" });
@@ -563,6 +570,7 @@ export async function createUser({ rawAdminUsername, rawNormalUsername, name }) 
       adminUsername,
       normalUsername,
       name: cleanName,
+      wishShareId,
       createdAt,
       imageCount: 0,
       audioCount: 0,
@@ -697,6 +705,7 @@ export async function deleteUser(rawTargetUsername) {
     deletePointer(mode, oldAdmin),
     deletePointer(mode, oldNormal),
     deletePointer(mode, ctx.inputUsername),
+    metadata?.wishShareId ? deleteWishSharePointer(mode, metadata.wishShareId) : Promise.resolve(),
   ]);
 
   return {
@@ -2321,4 +2330,304 @@ export async function deleteBookVideo(rawUsername) {
   delete videoMedia.videoTitle;
   await writeBookMetadata(mode, bookKey, { ...(metadata || {}), bookKey, videoMedia });
   return { username: ctx.inputUsername, bookKey, deleted: true };
+}
+
+// ---------------------------------------------------------------------------
+// Candle-Blowing Wish Photos & Unique Share Route
+// ---------------------------------------------------------------------------
+
+function generateWishShareId(bookKey) {
+  const slug = String(bookKey || "wishes")
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32) || "wishes";
+  return `${slug}-${crypto.randomBytes(4).toString("hex")}`;
+}
+
+function parseWishShareId(raw) {
+  const clean = String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "")
+    .slice(0, 80);
+  if (!clean || clean.length < 3) {
+    throw new HttpError(400, "Invalid wish share link.");
+  }
+  return clean;
+}
+
+async function readWishSharePointer(mode, shareId) {
+  if (mode === "vercel-blob") {
+    return await readBlobJsonByPathname(`wish-shares/${shareId}.json`, null, null);
+  }
+  return await readLocalJson(
+    path.join(LOCAL_INDEX_DIR, "wish-shares", `${shareId}.json`),
+    null
+  );
+}
+
+async function writeWishSharePointer(mode, shareId, payload) {
+  if (mode === "vercel-blob") {
+    await writeBlobJson(`wish-shares/${shareId}.json`, payload);
+  } else {
+    await writeLocalJson(
+      path.join(LOCAL_INDEX_DIR, "wish-shares", `${shareId}.json`),
+      payload
+    );
+  }
+}
+
+async function deleteWishSharePointer(mode, shareId) {
+  if (!shareId) return;
+  if (mode === "vercel-blob") {
+    const blobs = await listAllBlobsWithPrefix(`wish-shares/${shareId}.json`);
+    const exact = blobs.filter((b) => b.pathname === `wish-shares/${shareId}.json`);
+    if (exact.length > 0) await del(exact.map((b) => b.url));
+  } else {
+    await fs
+      .unlink(path.join(LOCAL_INDEX_DIR, "wish-shares", `${shareId}.json`))
+      .catch(() => {});
+  }
+}
+
+async function ensureBookWishShareId(mode, bookKey, metadata = null, existingBlobs = null) {
+  const meta = metadata || (await readBookMetadata(mode, bookKey, existingBlobs));
+  if (meta?.wishShareId) {
+    return { shareId: meta.wishShareId, metadata: meta };
+  }
+  const shareId = generateWishShareId(bookKey);
+  const nextMeta = {
+    ...(meta || {}),
+    bookKey,
+    wishShareId: shareId,
+  };
+  await writeBookMetadata(mode, bookKey, nextMeta);
+  await writeWishSharePointer(mode, shareId, { bookKey, shareId });
+  return { shareId, metadata: nextMeta };
+}
+
+function parseWishPhotoFilename(filename) {
+  const match = /^wish-photo__(\d+)__([a-z0-9_-]+)\.[a-z0-9]+$/i.exec(filename);
+  if (!match) return null;
+  return {
+    timestamp: Number.parseInt(match[1], 10),
+    id: match[2],
+  };
+}
+
+async function collectWishPhotosForBook(mode, bookKey, metadata, existingBlobs = null, baseUrl = "") {
+  const wishMeta = metadata?.wishPhotoMeta || {};
+  let photos = [];
+
+  if (mode === "vercel-blob") {
+    const prefix = getUserBlobPrefix(bookKey);
+    const blobs = existingBlobs || (await listAllBlobsWithPrefix(prefix));
+    photos = blobs
+      .map((b) => {
+        const filename = b.pathname.slice(prefix.length);
+        const parsed = parseWishPhotoFilename(filename);
+        if (!parsed) return null;
+        const itemMeta = wishMeta[filename] || {};
+        return {
+          id: parsed.id,
+          filename,
+          url: b.url,
+          caption: itemMeta.caption || "",
+          createdAt: itemMeta.createdAt || new Date(parsed.timestamp).toISOString(),
+          timestamp: parsed.timestamp,
+        };
+      })
+      .filter(Boolean);
+  } else {
+    const files = await fs.readdir(getUserLocalDir(bookKey), { withFileTypes: true }).catch(() => []);
+    for (const f of files) {
+      if (!f.isFile()) continue;
+      const parsed = parseWishPhotoFilename(f.name);
+      if (!parsed) continue;
+      const itemMeta = wishMeta[f.name] || {};
+      photos.push({
+        id: parsed.id,
+        filename: f.name,
+        url: resolveMediaUrl(mode, bookKey, f.name, null, baseUrl),
+        caption: itemMeta.caption || "",
+        createdAt: itemMeta.createdAt || new Date(parsed.timestamp).toISOString(),
+        timestamp: parsed.timestamp,
+      });
+    }
+  }
+
+  photos.sort((a, b) => b.timestamp - a.timestamp || b.filename.localeCompare(a.filename));
+  return photos;
+}
+
+export async function listWishPhotos(rawUsername, baseUrl = "") {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+
+  const existingBlobs =
+    mode === "vercel-blob" ? await listAllBlobsWithPrefix(getUserBlobPrefix(bookKey)) : null;
+  const { shareId, metadata } = await ensureBookWishShareId(
+    mode,
+    bookKey,
+    ctx.metadata,
+    existingBlobs
+  );
+
+  const photos = await collectWishPhotosForBook(mode, bookKey, metadata, existingBlobs, baseUrl);
+  const name = metadata?.name || metadata?.normalUsername || bookKey;
+  const normalUsername = metadata?.normalUsername || bookKey;
+
+  return {
+    username: ctx.inputUsername,
+    bookKey,
+    name,
+    normalUsername,
+    shareId,
+    sharePath: `/wishes/${shareId}`,
+    photos,
+    count: photos.length,
+  };
+}
+
+export async function saveWishPhoto({ rawUsername, file, captionInput, baseUrl = "" }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+  const ext = validateImageFile(file);
+
+  const existingBlobs =
+    mode === "vercel-blob" ? await listAllBlobsWithPrefix(getUserBlobPrefix(bookKey)) : null;
+  const { shareId, metadata } = await ensureBookWishShareId(
+    mode,
+    bookKey,
+    ctx.metadata,
+    existingBlobs
+  );
+
+  const now = Date.now();
+  const id = crypto.randomBytes(3).toString("hex");
+  const filename = `wish-photo__${now}__${id}.${ext}`;
+  const createdAt = new Date(now).toISOString();
+  const caption =
+    typeof captionInput === "string" && captionInput.trim()
+      ? captionInput.trim().slice(0, 140)
+      : `Wish made, ${metadata?.name || metadata?.normalUsername || bookKey}!`;
+
+  let photoUrl = "";
+  if (mode === "vercel-blob") {
+    const prefix = getUserBlobPrefix(bookKey);
+    const uploaded = await put(`${prefix}${filename}`, file.buffer, {
+      access: "public",
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      contentType: file.mimetype || "image/jpeg",
+    });
+    photoUrl = uploaded.url;
+  } else {
+    const userDir = getUserLocalDir(bookKey);
+    await fs.mkdir(userDir, { recursive: true });
+    await fs.writeFile(path.join(userDir, filename), file.buffer);
+    photoUrl = resolveMediaUrl(mode, bookKey, filename, null, baseUrl);
+  }
+
+  const nextWishMeta = {
+    ...(metadata?.wishPhotoMeta || {}),
+    [filename]: { caption, createdAt },
+  };
+  await writeBookMetadata(mode, bookKey, {
+    ...(metadata || {}),
+    bookKey,
+    wishShareId: shareId,
+    wishPhotoMeta: nextWishMeta,
+  });
+
+  return {
+    username: ctx.inputUsername,
+    bookKey,
+    shareId,
+    sharePath: `/wishes/${shareId}`,
+    photo: {
+      id,
+      filename,
+      url: photoUrl,
+      caption,
+      createdAt,
+      timestamp: now,
+    },
+  };
+}
+
+export async function deleteWishPhoto({ rawUsername, filenameInput }) {
+  const ctx = await resolveBookContext(rawUsername);
+  const mode = ctx.mode;
+  const bookKey = ctx.bookKey || ctx.inputUsername;
+  const filename = String(filenameInput || "").trim();
+  if (!parseWishPhotoFilename(filename)) {
+    throw new HttpError(400, "Invalid wish photo filename.");
+  }
+
+  if (mode === "vercel-blob") {
+    const prefix = getUserBlobPrefix(bookKey);
+    const blobs = await listAllBlobsWithPrefix(`${prefix}${filename}`);
+    const exact = blobs.filter((b) => b.pathname === `${prefix}${filename}`);
+    if (exact.length === 0) {
+      throw new HttpError(404, "Wish photo not found.");
+    }
+    await del(exact.map((b) => b.url));
+  } else {
+    const filePath = path.join(getUserLocalDir(bookKey), filename);
+    const st = await fs.stat(filePath).catch(() => null);
+    if (!st?.isFile()) {
+      throw new HttpError(404, "Wish photo not found.");
+    }
+    await fs.unlink(filePath);
+  }
+
+  const metadata = await readBookMetadata(mode, bookKey);
+  const nextWishMeta = { ...(metadata?.wishPhotoMeta || {}) };
+  delete nextWishMeta[filename];
+  await writeBookMetadata(mode, bookKey, {
+    ...(metadata || {}),
+    bookKey,
+    wishPhotoMeta: nextWishMeta,
+  });
+
+  return { deleted: true, bookKey, filename };
+}
+
+export async function getWishPhotosByShareId(rawShareId, baseUrl = "") {
+  const mode = assertStorageReady();
+  const shareId = parseWishShareId(rawShareId);
+
+  const pointer = await readWishSharePointer(mode, shareId);
+  let bookKey = pointer?.bookKey || null;
+  let metadata = bookKey ? await readBookMetadata(mode, bookKey) : null;
+
+  // Fallback scan if pointer file was missing
+  if (!bookKey || !metadata) {
+    const { records } = await listUsers();
+    const matched = records.find((r) => r.wishShareId === shareId);
+    if (matched) {
+      bookKey = matched.bookKey;
+      metadata = await readBookMetadata(mode, bookKey);
+      await writeWishSharePointer(mode, shareId, { bookKey, shareId }).catch(() => {});
+    }
+  }
+
+  if (!bookKey || !metadata || (metadata.wishShareId && metadata.wishShareId !== shareId)) {
+    throw new HttpError(404, "Shared wish photo gallery not found.");
+  }
+
+  const photos = await collectWishPhotosForBook(mode, bookKey, metadata, null, baseUrl);
+  return {
+    shareId,
+    sharePath: `/wishes/${shareId}`,
+    bookKey,
+    name: metadata.name || metadata.normalUsername || bookKey,
+    normalUsername: metadata.normalUsername || bookKey,
+    photos,
+    count: photos.length,
+  };
 }
