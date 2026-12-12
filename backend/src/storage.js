@@ -806,6 +806,7 @@ export async function listUserImages(rawUsername) {
     storage: ctx.mode,
     pageCount: refreshedBook?.bookPageCount ?? null,
     showText: refreshedBook?.bookShowText !== false,
+    isLove: Boolean(refreshedBook?.bookIsLove),
     images,
   };
 }
@@ -1179,7 +1180,7 @@ export async function saveUserPersonalize({ rawUsername, data }) {
   };
 }
 
-export async function saveBookSettings({ rawUsername, pageCount, showText }) {
+export async function saveBookSettings({ rawUsername, pageCount, showText, isLove }) {
   const ctx = await resolveBookContext(rawUsername);
   const bookKey = ctx.bookKey || ctx.inputUsername;
   const book = await ensureBookDoc(bookKey);
@@ -1200,6 +1201,10 @@ export async function saveBookSettings({ rawUsername, pageCount, showText }) {
     updateFields.bookShowText = showText;
   }
 
+  if (typeof isLove === "boolean") {
+    updateFields.bookIsLove = isLove;
+  }
+
   const updated =
     Object.keys(updateFields).length > 0
       ? await Book.findOneAndUpdate(
@@ -1214,6 +1219,7 @@ export async function saveBookSettings({ rawUsername, pageCount, showText }) {
     bookKey,
     pageCount: resolvedPageCount,
     showText: updated?.bookShowText !== false,
+    isLove: Boolean(updated?.bookIsLove),
   };
 }
 

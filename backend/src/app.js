@@ -355,7 +355,7 @@ app.patch(
   })
 );
 
-// Book settings (pageCount, showText)
+// Book settings (pageCount, showText, isLove)
 app.put(
   "/api/books/:username/book-settings",
   asyncHandler(async (req, res) => {
@@ -363,6 +363,7 @@ app.put(
       rawUsername: req.params.username,
       pageCount: req.body?.pageCount,
       showText: req.body?.showText,
+      isLove: req.body?.isLove,
     });
     res.json(result);
   })

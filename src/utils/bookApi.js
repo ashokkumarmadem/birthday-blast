@@ -323,11 +323,17 @@ export async function saveUserPersonalize(username, data) {
   return parseJsonResponse(res);
 }
 
-export async function saveBookSettings(username, pageCount, showText) {
+export async function saveBookSettings(username, pageCount, showText, isLove) {
   const clean = normalizeUsername(username);
-  const body = { pageCount };
+  const body = {};
+  if (pageCount !== undefined && pageCount !== null) {
+    body.pageCount = pageCount;
+  }
   if (typeof showText === "boolean") {
     body.showText = showText;
+  }
+  if (typeof isLove === "boolean") {
+    body.isLove = isLove;
   }
   const res = await fetch(
     `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/book-settings`,

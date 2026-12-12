@@ -57,6 +57,10 @@ const BookSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    bookIsLove: {
+      type: Boolean,
+      default: false,
+    },
     captions: {
       type: Map,
       of: String,

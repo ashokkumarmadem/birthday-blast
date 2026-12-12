@@ -37,7 +37,7 @@ const LEGACY_BOOK_CAPTIONS = new Set([
   "Forever grateful for days like this",
 ]);
 
-const RANDOM_BOOK_CAPTIONS = [
+const FRIENDS_BOOK_CAPTIONS = [
   "Always bringing good vibes & real smiles 😊✨",
   "A true friend who turns ordinary days into gold 🌟🙌",
   "Grateful for your kindness and steady support 🙏💛",
@@ -60,6 +60,35 @@ const RANDOM_BOOK_CAPTIONS = [
   "Here's to many more epic chapters & great company 📖🎂",
 ];
 
+const LOVE_BOOK_CAPTIONS = [
+  "Every moment with you feels like home ❤️✨",
+  "My favourite place in the world is right next to you 💕🌹",
+  "Still getting butterflies every time you smile 🥰💫",
+  "You turn ordinary days into my favourite love story 💖📖",
+  "Forever grateful my heart found yours ❤️🫶",
+  "Every laugh with you is a memory I never want to fade 😊💞",
+  "You are the sweetest chapter of my entire life 🌷❤️",
+  "Side by side, hand in hand, today and always 🤝💕",
+  "Looking at you still feels like magic ✨💓",
+  "Thank you for loving me in a thousand little ways 💛🌹",
+  "With you, every mile and every minute is worth it 🌍❤️",
+  "My heart's favourite view, captured in one frame 📸💘",
+  "Here's to late-night talks and endless mornings together ☕💞",
+  "You make life softer, warmer, and infinitely brighter ☀️❤️",
+  "No matter how many years pass, I'd choose you again 💍✨",
+  "A quiet little moment that means the whole world to me 🥰🌺",
+  "Every memory with you is my favourite treasure 💎💓",
+  "You are my today, my tomorrow, and everything in between 💖🌙",
+  "Held in love, wrapped in laughter, made to last 💕🥂",
+  "Here's to all our birthdays yet to come, together ❤️🎂",
+];
+
+const AUTO_GENERATED_CAPTIONS = new Set([
+  ...LEGACY_BOOK_CAPTIONS,
+  ...FRIENDS_BOOK_CAPTIONS,
+  ...LOVE_BOOK_CAPTIONS,
+]);
+
 const DUMMY_PHOTO_POOL = [
   "https://images.unsplash.com/photo-1513151233558-d860c5398176?w=600&auto=format&fit=crop&q=80",
   "https://images.unsplash.com/photo-1530103862676-de8c9debad1d?w=600&auto=format&fit=crop&q=80",
@@ -69,8 +98,8 @@ const DUMMY_PHOTO_POOL = [
   "https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=600&auto=format&fit=crop&q=80",
 ];
 
-function buildShuffledCaptions() {
-  const arr = [...RANDOM_BOOK_CAPTIONS];
+function buildShuffledCaptions(source = FRIENDS_BOOK_CAPTIONS) {
+  const arr = [...source];
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [arr[i], arr[j]] = [arr[j], arr[i]];
@@ -78,7 +107,7 @@ function buildShuffledCaptions() {
   return arr;
 }
 
-function buildAlbumPages(count, savedImages = [], captionDeck = RANDOM_BOOK_CAPTIONS) {
+function buildAlbumPages(count, savedImages = [], captionDeck = FRIENDS_BOOK_CAPTIONS) {
   const safeCount = Math.max(1, Math.min(50, Number.parseInt(count, 10) || 18));
   const byIndex = new Map();
   for (const img of savedImages) {
@@ -91,7 +120,7 @@ function buildAlbumPages(count, savedImages = [], captionDeck = RANDOM_BOOK_CAPT
     const saved = byIndex.get(idx);
     const randomCaption = captionDeck[idx % captionDeck.length];
     const customCaption =
-      saved?.caption && !LEGACY_BOOK_CAPTIONS.has(saved.caption)
+      saved?.caption && !AUTO_GENERATED_CAPTIONS.has(saved.caption)
         ? saved.caption
         : "";
     return {
@@ -104,7 +133,7 @@ function buildAlbumPages(count, savedImages = [], captionDeck = RANDOM_BOOK_CAPT
 const DEFAULT_ALBUM_PHOTOS = buildAlbumPages(18, []);
 
 // Hardcover Front or Back (Overhang leather-look binding)
-const BookCover = React.forwardRef(({ title, subtitle, isBack, name }, ref) => {
+const BookCover = React.forwardRef(({ title, subtitle, badge, isBack, name }, ref) => {
   return (
     <div
       className={`book-page book-cover ${isBack ? "book-cover-back" : "book-cover-front"}`}
@@ -123,7 +152,9 @@ const BookCover = React.forwardRef(({ title, subtitle, isBack, name }, ref) => {
           <h2 className="cover-title">{title}</h2>
           {name && <div className="cover-name">{name}</div>}
           {subtitle && <p className="cover-subtitle">{subtitle}</p>}
-          <div className="cover-badge">{isBack ? "Cheers to Friendship 🥂" : "Friendship Edition ✨"}</div>
+          <div className="cover-badge">
+            {badge || (isBack ? "Cheers to Friendship 🥂" : "Friendship Edition ✨")}
+          </div>
           <div className="cover-spine-hint">
             {isBack ? "✨ Relive memories anytime" : "📖 Grab corner or click to open"}
           </div>
@@ -237,11 +268,13 @@ export default function MemoriesScene({
   const [isSyncing, setIsSyncing] = useState(false);
   const [pageCountInput, setPageCountInput] = useState(18);
   const [showText, setShowText] = useState(true);
+  const [isLove, setIsLove] = useState(false);
   const [pendingAudioFile, setPendingAudioFile] = useState(null);
   const [savedImages, setSavedImages] = useState([]);
-  const [captionDeck] = useState(() => buildShuffledCaptions());
+  const [friendsCaptionDeck] = useState(() => buildShuffledCaptions(FRIENDS_BOOK_CAPTIONS));
+  const [loveCaptionDeck] = useState(() => buildShuffledCaptions(LOVE_BOOK_CAPTIONS));
   const [photosList, setPhotosList] = useState(() =>
-    buildAlbumPages(18, [], captionDeck)
+    buildAlbumPages(18, [], friendsCaptionDeck)
   );
   const [audioTrack, setAudioTrack] = useState(null);
   const [currentPage, setCurrentPage] = useState(0);
@@ -283,11 +316,14 @@ export default function MemoriesScene({
         );
         const resolvedCount =
           imgData.pageCount || Math.max(18, maxSavedIndex + 1);
+        const nextIsLove = Boolean(imgData.isLove);
+        const activeDeck = nextIsLove ? loveCaptionDeck : friendsCaptionDeck;
 
-        const merged = buildAlbumPages(resolvedCount, remoteImages, captionDeck);
+        const merged = buildAlbumPages(resolvedCount, remoteImages, activeDeck);
         setSavedImages(remoteImages);
         setPageCountInput(resolvedCount);
         setShowText(imgData.showText !== undefined ? Boolean(imgData.showText) : true);
+        setIsLove(nextIsLove);
         setPhotosList(merged);
         onUpdatePhotosRef.current?.(merged);
         setAudioTrack((audioData.audio || [])[0] || null);
@@ -300,7 +336,7 @@ export default function MemoriesScene({
         );
       } catch (err) {
         if (!cancelled) {
-          const fallback = buildAlbumPages(18, [], captionDeck);
+          const fallback = buildAlbumPages(18, [], friendsCaptionDeck);
           setPhotosList(fallback);
           setStatusMessage(`Offline preview (${err.message})`);
         }
@@ -315,7 +351,7 @@ export default function MemoriesScene({
     return () => {
       cancelled = true;
     };
-  }, [activeUsername, captionDeck]);
+  }, [activeUsername, friendsCaptionDeck, loveCaptionDeck]);
 
   const effectiveAudioUrl = audioTrack?.url || getDummyBookAudioUrl();
 
@@ -460,6 +496,25 @@ export default function MemoriesScene({
     }
   };
 
+  const handleToggleLoveMode = async (e) => {
+    const nextIsLove = e.target.checked;
+    setIsLove(nextIsLove);
+    const activeDeck = nextIsLove ? loveCaptionDeck : friendsCaptionDeck;
+    const rebuilt = buildAlbumPages(pageCountInput, savedImages, activeDeck);
+    setPhotosList(rebuilt);
+    onUpdatePhotosRef.current?.(rebuilt);
+
+    if (!isAdmin) return;
+    setStatusMessage(nextIsLove ? "Switching to Love texts..." : "Switching to Friends texts...");
+    try {
+      await saveBookSettings(activeUsername, undefined, undefined, nextIsLove);
+      setStatusMessage(nextIsLove ? "Love texts enabled ❤️" : "Friends texts enabled 🤝");
+      pop();
+    } catch (err) {
+      setStatusMessage(err.message || "Could not update book theme");
+    }
+  };
+
   const handleBookFormSubmit = async (e) => {
     e.preventDefault();
     if (!isAdmin) return;
@@ -468,7 +523,7 @@ export default function MemoriesScene({
     setIsSyncing(true);
     setStatusMessage("Saving book setup...");
     try {
-      await saveBookSettings(activeUsername, cleanCount, showText);
+      await saveBookSettings(activeUsername, cleanCount, showText, isLove);
 
       if (pendingAudioFile) {
         setStatusMessage(`Uploading audio ${pendingAudioFile.name}...`);
@@ -482,7 +537,8 @@ export default function MemoriesScene({
         setPendingAudioFile(null);
       }
 
-      const rebuilt = buildAlbumPages(cleanCount, savedImages, captionDeck);
+      const activeDeck = isLove ? loveCaptionDeck : friendsCaptionDeck;
+      const rebuilt = buildAlbumPages(cleanCount, savedImages, activeDeck);
       setPageCountInput(cleanCount);
       setPhotosList(rebuilt);
       onUpdatePhotosRef.current?.(rebuilt);
@@ -644,6 +700,16 @@ export default function MemoriesScene({
                 />
                 <span>Show Text</span>
               </label>
+              <label htmlFor="book-love-mode" className="book-user-check">
+                <input
+                  id="book-love-mode"
+                  type="checkbox"
+                  checked={isLove}
+                  onChange={handleToggleLoveMode}
+                  disabled={isSyncing}
+                />
+                <span>❤️ Love</span>
+              </label>
               <button
                 type="button"
                 className="book-user-btn"
@@ -748,17 +814,34 @@ export default function MemoriesScene({
             >
               {/* Page 0: Hardcover Front (Right) */}
               <BookCover
-                title="Book of Memories"
+                title={isLove ? "Book of Love" : "Book of Memories"}
                 name={birthdayName || BIRTHDAY.name}
-                subtitle="A friendly tribute & unforgettable moments ✨"
+                subtitle={
+                  isLove
+                    ? "A heartfelt love story & our favourite moments 💕"
+                    : "A friendly tribute & unforgettable moments ✨"
+                }
+                badge={isLove ? "Love Edition ❤️" : "Friendship Edition ✨"}
                 isBack={false}
               />
 
               {/* Page 1: Intro Dedication (Left) */}
               <BookNotePage
-                title={`To ${birthdayName || BIRTHDAY.name} 🌟`}
-                text="Some people make every day brighter just by being themselves. This book is a small tribute to your kindness, good energy, and the unforgettable memories we've shared. 🙌"
-                quote="Real friends turn ordinary moments into stories worth keeping forever. ✨"
+                title={
+                  isLove
+                    ? `To My Love, ${birthdayName || BIRTHDAY.name} ❤️`
+                    : `To ${birthdayName || BIRTHDAY.name} 🌟`
+                }
+                text={
+                  isLove
+                    ? "Every moment with you feels like my favourite chapter. This book holds the little smiles, warm memories, and quiet magic that make me fall for you all over again. 💕"
+                    : "Some people make every day brighter just by being themselves. This book is a small tribute to your kindness, good energy, and the unforgettable memories we've shared. 🙌"
+                }
+                quote={
+                  isLove
+                    ? "You are my today and all of my tomorrows. ❤️"
+                    : "Real friends turn ordinary moments into stories worth keeping forever. ✨"
+                }
                 pageNum={1}
                 isLeft={true}
               />
@@ -784,18 +867,31 @@ export default function MemoriesScene({
 
               {/* Outro Dedication Page (Right) */}
               <BookNotePage
-                title="Cheers to You! 🥂"
-                text="Thank you for being someone everyone can laugh with, count on, and appreciate. Wishing you a year packed with bold wins, peace, and endless smiles! 🚀"
-                quote="Here's to a wonderful friend — may the best chapters still be ahead! 🎉"
+                title={isLove ? "Forever Yours ❤️" : "Cheers to You! 🥂"}
+                text={
+                  isLove
+                    ? "Thank you for filling my days with warmth, laughter, and unconditional love. Here's to countless more adventures, late-night talks, and birthdays side by side. 🥂💕"
+                    : "Thank you for being someone everyone can laugh with, count on, and appreciate. Wishing you a year packed with bold wins, peace, and endless smiles! 🚀"
+                }
+                quote={
+                  isLove
+                    ? "No matter how many pages we turn, you will always be my favourite story. 🌹"
+                    : "Here's to a wonderful friend — may the best chapters still be ahead! 🎉"
+                }
                 pageNum={photosList.length + 2}
                 isLeft={false}
               />
 
               {/* Page Last: Hardcover Back (Left) */}
               <BookCover
-                title="Happy Birthday! 🎂"
+                title={isLove ? "Happy Birthday, My Love! 🎂" : "Happy Birthday! 🎂"}
                 name={birthdayName || BIRTHDAY.name}
-                subtitle="With sincere gratitude & best wishes 🙏✨"
+                subtitle={
+                  isLove
+                    ? "Forever yours, with all my heart ❤️✨"
+                    : "With sincere gratitude & best wishes 🙏✨"
+                }
+                badge={isLove ? "Always & Forever 💕" : "Cheers to Friendship 🥂"}
                 isBack={true}
               />
             </HTMLFlipBook>
