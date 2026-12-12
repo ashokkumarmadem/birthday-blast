@@ -3,10 +3,10 @@ import express from "express";
 import cors from "cors";
 import multer from "multer";
 import {
-  LOCAL_UPLOADS_DIR,
   MAX_FILE_SIZE_BYTES,
   HttpError,
   getStorageMode,
+  createSignedUploadToken,
   listUsers,
   checkUser,
   createUser,
@@ -42,8 +42,6 @@ import {
   deleteSpecialNoteAudio,
   getBookVideo,
   saveBookVideo,
-  createBookVideoClientToken,
-  completeBookVideoUpload,
   deleteBookVideo,
   listWishPhotos,
   saveWishPhoto,
@@ -67,23 +65,20 @@ const corsOptions =
 app.use(cors(corsOptions));
 app.use(express.json({ limit: "1mb" }));
 
-if (getStorageMode() === "local-fs") {
-  app.use("/uploads", express.static(LOCAL_UPLOADS_DIR));
-}
-
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_FILE_SIZE_BYTES },
 });
 
-function getRequestBaseUrl(req) {
-  const proto = req.headers["x-forwarded-proto"] || req.protocol || "http";
-  const host = req.headers["x-forwarded-host"] || req.get("host");
-  return host ? `${proto}://${host}` : "";
-}
-
 const asyncHandler = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch(next);
+
+function extractDirectAsset(body) {
+  if (body && (body.secure_url || body.url) && body.public_id) {
+    return body;
+  }
+  return null;
+}
 
 // Root & Health Check
 app.get("/", (_req, res) => {
@@ -93,6 +88,8 @@ app.get("/", (_req, res) => {
     storage: getStorageMode(),
     endpoints: {
       health: "GET /api/health",
+      uploadSignature: "POST /api/books/:username/upload-signature",
+      cloudinarySignature: "POST /api/cloudinary/signature",
       users: "GET /api/users",
       checkUser: "GET /api/users/:username",
       createUser: "POST /api/users",
@@ -107,6 +104,9 @@ app.get("/", (_req, res) => {
       deleteAudio: "DELETE /api/books/:username/audio/:index",
       getPersonalize: "GET /api/books/:username/personalize",
       savePersonalize: "PUT /api/books/:username/personalize",
+      getVideo: "GET /api/books/:username/video",
+      uploadVideo: "POST /api/books/:username/video",
+      deleteVideo: "DELETE /api/books/:username/video",
     },
   });
 });
@@ -119,6 +119,31 @@ app.get("/api/health", (_req, res) => {
     timestamp: new Date().toISOString(),
   });
 });
+
+// Signed Cloudinary Direct Upload Endpoints (bypasses Vercel 4.5 MB limit for heavy audio/video)
+app.post(
+  "/api/books/:username/upload-signature",
+  asyncHandler(async (req, res) => {
+    const result = await createSignedUploadToken({
+      rawUsername: req.params.username,
+      category: req.body?.category,
+      filename: req.body?.filename,
+    });
+    res.json(result);
+  })
+);
+
+app.post(
+  "/api/cloudinary/signature",
+  asyncHandler(async (req, res) => {
+    const result = await createSignedUploadToken({
+      rawUsername: req.body?.username,
+      category: req.body?.category,
+      filename: req.body?.filename,
+    });
+    res.json(result);
+  })
+);
 
 // List all user records
 app.get(
@@ -172,7 +197,7 @@ app.patch(
   })
 );
 
-// Delete a user record and all stored images/audio
+// Delete a user record and all stored media
 app.delete(
   "/api/users/:username",
   asyncHandler(async (req, res) => {
@@ -185,8 +210,7 @@ app.delete(
 app.get(
   "/api/books/:username/images",
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
-    const result = await listUserImages(req.params.username, baseUrl);
+    const result = await listUserImages(req.params.username);
     res.json(result);
   })
 );
@@ -195,13 +219,12 @@ app.post(
   "/api/books/:username/images",
   upload.single("image"),
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
     const result = await saveUserImage({
       rawUsername: req.params.username,
       file: req.file,
+      directAsset: extractDirectAsset(req.body),
       indexInput: req.body?.index ?? req.query?.index,
       captionInput: req.body?.caption,
-      baseUrl,
     });
     res.status(201).json(result);
   })
@@ -234,8 +257,7 @@ app.delete(
 app.get(
   "/api/books/:username/audio",
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
-    const result = await listUserAudio(req.params.username, baseUrl);
+    const result = await listUserAudio(req.params.username);
     res.json(result);
   })
 );
@@ -244,13 +266,12 @@ app.post(
   "/api/books/:username/audio",
   upload.single("audio"),
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
     const result = await saveUserAudio({
       rawUsername: req.params.username,
       file: req.file,
+      directAsset: extractDirectAsset(req.body),
       indexInput: req.body?.index ?? req.query?.index ?? 0,
       titleInput: req.body?.title,
-      baseUrl,
     });
     res.status(201).json(result);
   })
@@ -315,8 +336,7 @@ app.put(
 app.get(
   "/api/books/:username/arrow",
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
-    const result = await getArrowMedia(req.params.username, baseUrl);
+    const result = await getArrowMedia(req.params.username);
     res.json(result);
   })
 );
@@ -325,11 +345,10 @@ app.post(
   "/api/books/:username/arrow/image",
   upload.single("image"),
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
     const result = await saveArrowImage({
       rawUsername: req.params.username,
       file: req.file,
-      baseUrl,
+      directAsset: extractDirectAsset(req.body),
     });
     res.status(201).json(result);
   })
@@ -347,12 +366,11 @@ app.post(
   "/api/books/:username/arrow/audio",
   upload.single("audio"),
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
     const result = await saveArrowAudio({
       rawUsername: req.params.username,
       file: req.file,
+      directAsset: extractDirectAsset(req.body),
       titleInput: req.body?.title,
-      baseUrl,
     });
     res.status(201).json(result);
   })
@@ -370,8 +388,7 @@ app.delete(
 app.get(
   "/api/books/:username/hearts",
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
-    const result = await getHeartsMedia(req.params.username, baseUrl);
+    const result = await getHeartsMedia(req.params.username);
     res.json(result);
   })
 );
@@ -380,13 +397,12 @@ app.post(
   "/api/books/:username/hearts/images",
   upload.single("image"),
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
     const result = await saveHeartsImage({
       rawUsername: req.params.username,
       file: req.file,
+      directAsset: extractDirectAsset(req.body),
       indexInput: req.body?.index ?? req.query?.index,
       captionInput: req.body?.caption,
-      baseUrl,
     });
     res.status(201).json(result);
   })
@@ -407,12 +423,11 @@ app.post(
   "/api/books/:username/hearts/audio",
   upload.single("audio"),
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
     const result = await saveHeartsAudio({
       rawUsername: req.params.username,
       file: req.file,
+      directAsset: extractDirectAsset(req.body),
       titleInput: req.body?.title,
-      baseUrl,
     });
     res.status(201).json(result);
   })
@@ -430,8 +445,7 @@ app.delete(
 app.get(
   "/api/books/:username/gallery",
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
-    const result = await getGalleryMedia(req.params.username, baseUrl);
+    const result = await getGalleryMedia(req.params.username);
     res.json(result);
   })
 );
@@ -440,13 +454,12 @@ app.post(
   "/api/books/:username/gallery/images",
   upload.single("image"),
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
     const result = await saveGalleryImage({
       rawUsername: req.params.username,
       file: req.file,
+      directAsset: extractDirectAsset(req.body),
       indexInput: req.body?.index ?? req.query?.index,
       captionInput: req.body?.caption,
-      baseUrl,
     });
     res.status(201).json(result);
   })
@@ -467,12 +480,11 @@ app.post(
   "/api/books/:username/gallery/audio",
   upload.single("audio"),
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
     const result = await saveGalleryAudio({
       rawUsername: req.params.username,
       file: req.file,
+      directAsset: extractDirectAsset(req.body),
       titleInput: req.body?.title,
-      baseUrl,
     });
     res.status(201).json(result);
   })
@@ -490,8 +502,7 @@ app.delete(
 app.get(
   "/api/books/:username/special-note",
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
-    const result = await getSpecialNoteMedia(req.params.username, baseUrl);
+    const result = await getSpecialNoteMedia(req.params.username);
     res.json(result);
   })
 );
@@ -500,12 +511,11 @@ app.post(
   "/api/books/:username/special-note/audio",
   upload.single("audio"),
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
     const result = await saveSpecialNoteAudio({
       rawUsername: req.params.username,
       file: req.file,
+      directAsset: extractDirectAsset(req.body),
       titleInput: req.body?.title,
-      baseUrl,
     });
     res.status(201).json(result);
   })
@@ -523,8 +533,7 @@ app.delete(
 app.get(
   "/api/books/:username/video",
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
-    const result = await getBookVideo(req.params.username, baseUrl);
+    const result = await getBookVideo(req.params.username);
     res.json(result);
   })
 );
@@ -533,35 +542,22 @@ app.post(
   "/api/books/:username/video",
   upload.single("video"),
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
     const result = await saveBookVideo({
       rawUsername: req.params.username,
       file: req.file,
+      directAsset: extractDirectAsset(req.body),
       titleInput: req.body?.title,
-      baseUrl,
     });
     res.status(201).json(result);
   })
 );
 
 app.post(
-  "/api/books/:username/video/client-token",
-  asyncHandler(async (req, res) => {
-    const result = await createBookVideoClientToken({
-      rawUsername: req.params.username,
-      filename: req.body?.filename,
-    });
-    res.json(result);
-  })
-);
-
-app.post(
   "/api/books/:username/video/complete",
   asyncHandler(async (req, res) => {
-    const result = await completeBookVideoUpload({
+    const result = await saveBookVideo({
       rawUsername: req.params.username,
-      url: req.body?.url,
-      pathname: req.body?.pathname,
+      directAsset: req.body,
       titleInput: req.body?.title,
     });
     res.status(201).json(result);
@@ -580,8 +576,7 @@ app.delete(
 app.get(
   "/api/books/:username/wish-photos",
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
-    const result = await listWishPhotos(req.params.username, baseUrl);
+    const result = await listWishPhotos(req.params.username);
     res.json(result);
   })
 );
@@ -590,12 +585,11 @@ app.post(
   "/api/books/:username/wish-photos",
   upload.single("image"),
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
     const result = await saveWishPhoto({
       rawUsername: req.params.username,
       file: req.file,
+      directAsset: extractDirectAsset(req.body),
       captionInput: req.body?.caption,
-      baseUrl,
     });
     res.status(201).json(result);
   })
@@ -615,8 +609,7 @@ app.delete(
 app.get(
   "/api/wish-photos/share/:shareId",
   asyncHandler(async (req, res) => {
-    const baseUrl = getRequestBaseUrl(req);
-    const result = await getWishPhotosByShareId(req.params.shareId, baseUrl);
+    const result = await getWishPhotosByShareId(req.params.shareId);
     res.json(result);
   })
 );
@@ -634,13 +627,21 @@ app.use((err, _req, res, _next) => {
     const status = err.code === "LIMIT_FILE_SIZE" ? 413 : 400;
     const message =
       err.code === "LIMIT_FILE_SIZE"
-        ? `File too large. Maximum allowed size is ${MAX_FILE_SIZE_BYTES / (1024 * 1024)} MB.`
+        ? `File too large. Maximum allowed size is ${Math.round(MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB.`
         : err.message;
     return res.status(status).json({ error: message });
   }
 
   if (err instanceof HttpError) {
     return res.status(err.status).json({ error: err.message });
+  }
+
+  if (err?.name === "ValidationError" || err?.name === "CastError") {
+    return res.status(400).json({ error: err.message });
+  }
+
+  if (err?.code === 11000) {
+    return res.status(409).json({ error: "Duplicate record conflict in database." });
   }
 
   console.error("[backend error]", err);

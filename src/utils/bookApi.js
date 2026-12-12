@@ -1,7 +1,7 @@
-import { put as putClientBlob } from "@vercel/blob/client";
 import { prepareImageForUpload } from "./imageUpload";
 
 const RAW_API_URL = (import.meta.env.VITE_API_URL || "").trim().replace(/\/+$/, "");
+const SERVER_MULTIPART_SAFE_BYTES = 3.8 * 1024 * 1024;
 
 export function getApiBaseUrl() {
   return RAW_API_URL;
@@ -27,6 +27,138 @@ async function parseJsonResponse(res) {
     throw new Error(data.error || `Request failed (${res.status})`);
   }
   return data;
+}
+
+/**
+ * Request a signed Cloudinary upload token from the backend and upload directly
+ * from the browser to Cloudinary, bypassing Vercel's 4.5 MB serverless body limit.
+ */
+async function uploadMediaDirectToCloudinary(username, file, category, onProgress) {
+  const clean = normalizeUsername(username);
+  const sigRes = await fetch(
+    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/upload-signature`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        category,
+        filename: file?.name || "media",
+      }),
+    }
+  );
+  const sig = await parseJsonResponse(sigRes);
+
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("api_key", sig.apiKey);
+  formData.append("timestamp", String(sig.timestamp));
+  formData.append("signature", sig.signature);
+  formData.append("folder", sig.folder);
+  if (sig.publicId) {
+    formData.append("public_id", sig.publicId);
+  }
+
+  const uploaded = await new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", sig.uploadUrl);
+
+    if (onProgress && xhr.upload) {
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.round((ev.loaded / ev.total) * 100));
+        }
+      };
+    }
+
+    xhr.onload = () => {
+      let data = {};
+      try {
+        data = JSON.parse(xhr.responseText || "{}");
+      } catch {
+        data = {};
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && data.secure_url) {
+        resolve(data);
+      } else {
+        reject(
+          new Error(
+            data?.error?.message || `Cloudinary upload failed (${xhr.status})`
+          )
+        );
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(new Error("Network error while uploading media to Cloudinary."));
+    };
+
+    xhr.send(formData);
+  });
+
+  return {
+    secure_url: uploaded.secure_url,
+    public_id: uploaded.public_id,
+    resource_type: uploaded.resource_type,
+    format: uploaded.format || "",
+    bytes: uploaded.bytes || file?.size || 0,
+    filename: file?.name || uploaded.original_filename || "media",
+    contentType: file?.type || "",
+  };
+}
+
+async function uploadDirectAudioAndSave(username, file, category, endpointPath, extraPayload = {}, onProgress) {
+  const clean = normalizeUsername(username);
+  const asset = await uploadMediaDirectToCloudinary(clean, file, category, onProgress);
+
+  const payload = {
+    ...asset,
+    ...extraPayload,
+  };
+  if (typeof extraPayload.title === "string" && extraPayload.title.trim()) {
+    payload.title = extraPayload.title.trim();
+  } else {
+    delete payload.title;
+  }
+
+  const res = await fetch(`${RAW_API_URL}${endpointPath}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonResponse(res);
+}
+
+async function uploadImageWithFallback(username, file, category, endpointPath, fields = {}) {
+  const clean = normalizeUsername(username);
+  const optimized = await prepareImageForUpload(file);
+
+  if (optimized && optimized.size > SERVER_MULTIPART_SAFE_BYTES) {
+    const asset = await uploadMediaDirectToCloudinary(clean, optimized, category);
+    const res = await fetch(`${RAW_API_URL}${endpointPath}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...asset,
+        ...fields,
+      }),
+    });
+    return parseJsonResponse(res);
+  }
+
+  const formData = new FormData();
+  formData.append("image", optimized);
+  if (fields.index !== undefined && fields.index !== null) {
+    formData.append("index", String(fields.index));
+  }
+  if (typeof fields.caption === "string") {
+    formData.append("caption", fields.caption);
+  }
+
+  const res = await fetch(`${RAW_API_URL}${endpointPath}`, {
+    method: "POST",
+    body: formData,
+  });
+  return parseJsonResponse(res);
 }
 
 export async function listUsers() {
@@ -99,24 +231,13 @@ export async function uploadUserBookImage(username, file, index, caption) {
     throw new Error("Username must be 2-40 characters (letters, numbers, - or _).");
   }
 
-  const optimized = await prepareImageForUpload(file);
-  const formData = new FormData();
-  formData.append("image", optimized);
-  if (index !== undefined && index !== null) {
-    formData.append("index", String(index));
-  }
-  if (typeof caption === "string") {
-    formData.append("caption", caption);
-  }
-
-  const res = await fetch(
-    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/images`,
-    {
-      method: "POST",
-      body: formData,
-    }
+  return uploadImageWithFallback(
+    clean,
+    file,
+    "book_image",
+    `/api/books/${encodeURIComponent(clean)}/images`,
+    { index, caption }
   );
-  return parseJsonResponse(res);
 }
 
 export async function updateUserBookCaption(username, index, caption) {
@@ -160,21 +281,13 @@ export async function uploadUserBookAudio(username, file, index = 0, title) {
     throw new Error("Username must be 2-40 characters (letters, numbers, - or _).");
   }
 
-  const formData = new FormData();
-  formData.append("audio", file);
-  formData.append("index", String(index));
-  if (typeof title === "string" && title.trim()) {
-    formData.append("title", title.trim());
-  }
-
-  const res = await fetch(
-    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/audio`,
-    {
-      method: "POST",
-      body: formData,
-    }
+  return uploadDirectAudioAndSave(
+    clean,
+    file,
+    "book_audio",
+    `/api/books/${encodeURIComponent(clean)}/audio`,
+    { index, title }
   );
-  return parseJsonResponse(res);
 }
 
 export async function deleteUserBookAudio(username, index = 0) {
@@ -236,17 +349,12 @@ export async function fetchArrowMedia(username) {
 
 export async function uploadArrowImage(username, file) {
   const clean = normalizeUsername(username);
-  const optimized = await prepareImageForUpload(file);
-  const formData = new FormData();
-  formData.append("image", optimized);
-  const res = await fetch(
-    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/arrow/image`,
-    {
-      method: "POST",
-      body: formData,
-    }
+  return uploadImageWithFallback(
+    clean,
+    file,
+    "arrow_image",
+    `/api/books/${encodeURIComponent(clean)}/arrow/image`
   );
-  return parseJsonResponse(res);
 }
 
 export async function deleteArrowImage(username) {
@@ -262,19 +370,13 @@ export async function deleteArrowImage(username) {
 
 export async function uploadArrowAudio(username, file, title) {
   const clean = normalizeUsername(username);
-  const formData = new FormData();
-  formData.append("audio", file);
-  if (typeof title === "string" && title.trim()) {
-    formData.append("title", title.trim());
-  }
-  const res = await fetch(
-    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/arrow/audio`,
-    {
-      method: "POST",
-      body: formData,
-    }
+  return uploadDirectAudioAndSave(
+    clean,
+    file,
+    "arrow_audio",
+    `/api/books/${encodeURIComponent(clean)}/arrow/audio`,
+    { title }
   );
-  return parseJsonResponse(res);
 }
 
 export async function deleteArrowAudio(username) {
@@ -298,23 +400,13 @@ export async function fetchHeartsMedia(username) {
 
 export async function uploadHeartsImage(username, file, index, caption) {
   const clean = normalizeUsername(username);
-  const optimized = await prepareImageForUpload(file);
-  const formData = new FormData();
-  formData.append("image", optimized);
-  if (index !== undefined && index !== null) {
-    formData.append("index", String(index));
-  }
-  if (typeof caption === "string") {
-    formData.append("caption", caption);
-  }
-  const res = await fetch(
-    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/hearts/images`,
-    {
-      method: "POST",
-      body: formData,
-    }
+  return uploadImageWithFallback(
+    clean,
+    file,
+    "hearts_image",
+    `/api/books/${encodeURIComponent(clean)}/hearts/images`,
+    { index, caption }
   );
-  return parseJsonResponse(res);
 }
 
 export async function deleteHeartsImage(username, index) {
@@ -330,19 +422,13 @@ export async function deleteHeartsImage(username, index) {
 
 export async function uploadHeartsAudio(username, file, title) {
   const clean = normalizeUsername(username);
-  const formData = new FormData();
-  formData.append("audio", file);
-  if (typeof title === "string" && title.trim()) {
-    formData.append("title", title.trim());
-  }
-  const res = await fetch(
-    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/hearts/audio`,
-    {
-      method: "POST",
-      body: formData,
-    }
+  return uploadDirectAudioAndSave(
+    clean,
+    file,
+    "hearts_audio",
+    `/api/books/${encodeURIComponent(clean)}/hearts/audio`,
+    { title }
   );
-  return parseJsonResponse(res);
 }
 
 export async function deleteHeartsAudio(username) {
@@ -366,23 +452,13 @@ export async function fetchGalleryMedia(username) {
 
 export async function uploadGalleryImage(username, file, index, caption) {
   const clean = normalizeUsername(username);
-  const optimized = await prepareImageForUpload(file);
-  const formData = new FormData();
-  formData.append("image", optimized);
-  if (index !== undefined && index !== null) {
-    formData.append("index", String(index));
-  }
-  if (typeof caption === "string") {
-    formData.append("caption", caption);
-  }
-  const res = await fetch(
-    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/gallery/images`,
-    {
-      method: "POST",
-      body: formData,
-    }
+  return uploadImageWithFallback(
+    clean,
+    file,
+    "gallery_image",
+    `/api/books/${encodeURIComponent(clean)}/gallery/images`,
+    { index, caption }
   );
-  return parseJsonResponse(res);
 }
 
 export async function deleteGalleryImage(username, index) {
@@ -398,19 +474,13 @@ export async function deleteGalleryImage(username, index) {
 
 export async function uploadGalleryAudio(username, file, title) {
   const clean = normalizeUsername(username);
-  const formData = new FormData();
-  formData.append("audio", file);
-  if (typeof title === "string" && title.trim()) {
-    formData.append("title", title.trim());
-  }
-  const res = await fetch(
-    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/gallery/audio`,
-    {
-      method: "POST",
-      body: formData,
-    }
+  return uploadDirectAudioAndSave(
+    clean,
+    file,
+    "gallery_audio",
+    `/api/books/${encodeURIComponent(clean)}/gallery/audio`,
+    { title }
   );
-  return parseJsonResponse(res);
 }
 
 export async function deleteGalleryAudio(username) {
@@ -434,19 +504,13 @@ export async function fetchSpecialNoteMedia(username) {
 
 export async function uploadSpecialNoteAudio(username, file, title) {
   const clean = normalizeUsername(username);
-  const formData = new FormData();
-  formData.append("audio", file);
-  if (typeof title === "string" && title.trim()) {
-    formData.append("title", title.trim());
-  }
-  const res = await fetch(
-    `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/special-note/audio`,
-    {
-      method: "POST",
-      body: formData,
-    }
+  return uploadDirectAudioAndSave(
+    clean,
+    file,
+    "special_note_audio",
+    `/api/books/${encodeURIComponent(clean)}/special-note/audio`,
+    { title }
   );
-  return parseJsonResponse(res);
 }
 
 export async function deleteSpecialNoteAudio(username) {
@@ -472,54 +536,22 @@ export async function uploadBookVideo(username, file, title, onProgress) {
   const clean = normalizeUsername(username);
   const videoTitle = (typeof title === "string" && title.trim()) || file.name || "Surprise Video";
 
-  // For larger videos (> 3.5 MB), try direct Vercel Blob client upload first to bypass 4.5 MB serverless cap
-  if (file.size > 3.5 * 1024 * 1024) {
-    const tokenRes = await fetch(
-      `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/video/client-token`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: file.name }),
-      }
-    );
-    if (tokenRes.ok) {
-      const { clientToken, pathname } = await tokenRes.json();
-      const uploaded = await putClientBlob(pathname, file, {
-        access: "public",
-        token: clientToken,
-        multipart: true,
-        contentType: file.type || "video/mp4",
-        onUploadProgress: onProgress
-          ? (ev) => onProgress(Math.round(ev.percentage || 0))
-          : undefined,
-      });
-
-      const completeRes = await fetch(
-        `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/video/complete`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            url: uploaded.url,
-            pathname: uploaded.pathname,
-            title: videoTitle,
-          }),
-        }
-      );
-      return parseJsonResponse(completeRes);
-    }
-  }
-
-  // Direct multipart upload (used locally or for <= 3.5 MB videos on Vercel)
-  const formData = new FormData();
-  formData.append("video", file);
-  formData.append("title", videoTitle);
+  const asset = await uploadMediaDirectToCloudinary(
+    clean,
+    file,
+    "book_video",
+    onProgress
+  );
 
   const res = await fetch(
     `${RAW_API_URL}/api/books/${encodeURIComponent(clean)}/video`,
     {
       method: "POST",
-      body: formData,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...asset,
+        title: videoTitle,
+      }),
     }
   );
   return parseJsonResponse(res);
