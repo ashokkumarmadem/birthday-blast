@@ -98,6 +98,7 @@ async function uploadMediaDirectToCloudinary(username, file, category, onProgres
   return {
     secure_url: uploaded.secure_url,
     public_id: uploaded.public_id,
+    asset_folder: uploaded.asset_folder || sig.folder || "",
     resource_type: uploaded.resource_type,
     format: uploaded.format || "",
     bytes: uploaded.bytes || file?.size || 0,

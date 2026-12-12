@@ -4,11 +4,18 @@ const VALID_RESOURCE_TYPES = new Set(["image", "video", "raw"]);
 
 let configuredSignature = "";
 
+function cleanEnvValue(raw) {
+  return String(raw || "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
+}
+
 /**
  * Normalize the base Cloudinary folder from CLOUDINARY_FOLDER (defaults to "birthday-blast").
  */
 export function getBaseCloudinaryFolder() {
-  const raw = (process.env.CLOUDINARY_FOLDER || "birthday-blast").trim();
+  const raw = cleanEnvValue(process.env.CLOUDINARY_FOLDER || "birthday-blast");
   const cleaned = raw.replace(/^\/+|\/+$/g, "");
   return cleaned || "birthday-blast";
 }
@@ -18,9 +25,9 @@ export function getBaseCloudinaryFolder() {
  */
 export function getCloudinaryConfig() {
   return {
-    cloudName: (process.env.CLOUDINARY_CLOUD_NAME || "").trim(),
-    apiKey: (process.env.CLOUDINARY_API_KEY || "").trim(),
-    apiSecret: (process.env.CLOUDINARY_API_SECRET || "").trim(),
+    cloudName: cleanEnvValue(process.env.CLOUDINARY_CLOUD_NAME),
+    apiKey: cleanEnvValue(process.env.CLOUDINARY_API_KEY),
+    apiSecret: cleanEnvValue(process.env.CLOUDINARY_API_SECRET),
     folder: getBaseCloudinaryFolder(),
   };
 }
@@ -151,13 +158,16 @@ export function createSignedCloudinaryUpload({ bookKey, publicId } = {}) {
 
 /**
  * Validate metadata returned by a client-side direct Cloudinary upload before persisting to MongoDB.
+ * Supports both Fixed Folder mode (public_id includes folder/) and Dynamic Folder mode (asset_folder matches folder).
  */
 export function validateDirectCloudinaryAsset(bookKey, payload = {}) {
   const { cloudName } = getCloudinaryConfig();
-  const expectedPrefix = `${getBookCloudinaryFolder(bookKey)}/`;
+  const expectedFolder = getBookCloudinaryFolder(bookKey);
+  const expectedPrefix = `${expectedFolder}/`;
 
   const secureUrl = String(payload.secure_url || payload.url || "").trim();
   const publicId = String(payload.public_id || "").trim();
+  const assetFolder = String(payload.asset_folder || "").trim().replace(/^\/+|\/+$/g, "");
   const resourceType = String(payload.resource_type || "").trim().toLowerCase();
 
   if (!secureUrl || !publicId) {
@@ -185,7 +195,16 @@ export function validateDirectCloudinaryAsset(bookKey, payload = {}) {
     throw err;
   }
 
-  if (!publicId.startsWith(expectedPrefix) || publicId.includes("..")) {
+  const hasUnsafePath =
+    publicId.includes("..") ||
+    publicId.startsWith("/") ||
+    !/^[a-zA-Z0-9_./-]+$/.test(publicId);
+  const matchesFolder =
+    publicId.startsWith(expectedPrefix) ||
+    assetFolder === expectedFolder ||
+    (!publicId.includes("/") && parsedUrl.pathname.includes(`/${publicId}`));
+
+  if (hasUnsafePath || !matchesFolder) {
     const err = new Error("Invalid Cloudinary public_id for this book.");
     err.status = 400;
     throw err;
@@ -200,6 +219,16 @@ export function validateDirectCloudinaryAsset(bookKey, payload = {}) {
     format: String(payload.format || "").trim().slice(0, 20),
     bytes: Number.isFinite(Number(payload.bytes)) ? Number(payload.bytes) : 0,
   };
+}
+
+/**
+ * Verify Cloudinary credentials by calling the Admin ping endpoint.
+ */
+export async function verifyCloudinaryCredentials() {
+  const client = getCloudinaryClient();
+  const { cloudName } = getCloudinaryConfig();
+  const res = await client.api.ping();
+  return { ok: res?.status === "ok", cloudName };
 }
 
 /**

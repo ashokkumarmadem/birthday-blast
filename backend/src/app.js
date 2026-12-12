@@ -2,6 +2,8 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import multer from "multer";
+import { connectToDatabase } from "./lib/mongodb.js";
+import { verifyCloudinaryCredentials } from "./lib/cloudinary.js";
 import {
   MAX_FILE_SIZE_BYTES,
   HttpError,
@@ -111,14 +113,48 @@ app.get("/", (_req, res) => {
   });
 });
 
-app.get("/api/health", (_req, res) => {
-  const storage = getStorageMode();
-  res.status(storage === "misconfigured" ? 503 : 200).json({
-    ok: storage !== "misconfigured",
-    storage,
-    timestamp: new Date().toISOString(),
-  });
-});
+app.get(
+  "/api/health",
+  asyncHandler(async (req, res) => {
+    const storage = getStorageMode();
+    const shouldVerify = req.query?.verify === "1" || req.query?.verify === "true";
+
+    if (!shouldVerify || storage === "misconfigured") {
+      return res.status(storage === "misconfigured" ? 503 : 200).json({
+        ok: storage !== "misconfigured",
+        storage,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const checks = { mongodb: false, cloudinary: false };
+    let error = null;
+
+    try {
+      await connectToDatabase();
+      checks.mongodb = true;
+    } catch (err) {
+      error = `MongoDB: ${err?.message || "connection failed"}`;
+    }
+
+    try {
+      const ping = await verifyCloudinaryCredentials();
+      checks.cloudinary = Boolean(ping?.ok);
+    } catch (err) {
+      const msg = `Cloudinary: ${err?.message || "authentication failed"}`;
+      error = error ? `${error}; ${msg}` : msg;
+    }
+
+    const ok = checks.mongodb && checks.cloudinary;
+    return res.status(ok ? 200 : 503).json({
+      ok,
+      storage,
+      checks,
+      ...(error ? { error } : {}),
+      timestamp: new Date().toISOString(),
+    });
+  })
+);
 
 // Signed Cloudinary Direct Upload Endpoints (bypasses Vercel 4.5 MB limit for heavy audio/video)
 app.post(
